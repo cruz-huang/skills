@@ -1,0 +1,5 @@
+# 检查 DOCX、PDF 属性，比对版本，把 PDF 转成图片
+lxml>=4.9
+pypdf>=4.0
+pypdfium2>=4.30
+Pillow>=10.0

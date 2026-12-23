@@ -31,3 +31,6 @@ timeline_matrix.json
 parse_result.json
 parse_report.md
 parse_report.html
+
+# 本机私有词表，供 tools/check_public.py 使用
+.private-terms

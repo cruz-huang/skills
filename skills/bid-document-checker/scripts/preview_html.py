@@ -23,6 +23,9 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from output_guard import ensure_safe_outputs  # noqa: E402
+
 
 DEFAULT_STATE = Path(tempfile.gettempdir()) / "bid-html-preview-current.json"
 DEFAULT_TMP_ROOT = Path(tempfile.gettempdir()) / "bid-html-preview"
@@ -39,7 +42,8 @@ def find_cloudflared() -> str:
         if candidate and Path(candidate).exists():
             return str(candidate)
     raise SystemExit(
-        "ERROR: cloudflared not found. Install it first, for example: brew install cloudflared"
+        "ERROR: cloudflared not found. Install it first (macOS: brew install cloudflared; "
+        "other systems: see the Cloudflare Tunnel download page)"
     )
 
 
@@ -50,6 +54,12 @@ def pick_port() -> int:
 
 
 def kill_process_group(pid: int) -> None:
+    if not hasattr(os, "killpg"):  # Windows 没有进程组信号
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        return
     try:
         os.killpg(pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -106,6 +116,10 @@ def publish(args: argparse.Namespace) -> int:
         raise SystemExit(f"ERROR: only .html/.htm files can be previewed: {html_path}")
 
     state_path = Path(args.state).expanduser().resolve()
+    try:
+        ensure_safe_outputs([state_path], [html_path])
+    except ValueError as exc:
+        raise SystemExit(f"ERROR: {exc}") from exc
     if state_path.exists() and not args.keep_existing:
         stop_preview(state_path)
 
@@ -119,8 +133,11 @@ def publish(args: argparse.Namespace) -> int:
     shutil.copy2(html_path, copied_html)
 
     port = int(args.port) if args.port else pick_port()
-    server_log = preview_dir / "http-server.log"
-    tunnel_log = preview_dir / "cloudflared.log"
+    # 日志放在公开目录之外，知道网址的人看不到。
+    log_dir = tmp_root / f"{preview_dir.name}-logs"
+    log_dir.mkdir()
+    server_log = log_dir / "http-server.log"
+    tunnel_log = log_dir / "cloudflared.log"
 
     server_log_handle = server_log.open("w", encoding="utf-8")
     server = subprocess.Popen(
@@ -208,4 +225,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Windows 管道默认不是 UTF-8，中文和 ★ 会乱码或报错。
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8")
     sys.exit(main())

@@ -1,0 +1,43 @@
+name: 结果不对或报错
+description: 漏了条款、误判、装不上、运行报错
+body:
+  - type: markdown
+    attributes:
+      value: "**这里提交的内容所有人都能看到。** 请先去掉单位、姓名、项目编号、价格、电话和印章，不要上传真实的招标或投标文件。"
+  - type: dropdown
+    id: skill
+    attributes:
+      label: 哪个 Skill
+      options:
+        - 招标文件解析（tender-document-parser）
+        - 投标文件检查（bid-document-checker）
+        - 不确定，或安装时出错
+    validations: {required: true}
+  - type: textarea
+    id: actual
+    attributes:
+      label: 现在的结果或报错
+      description: 可以直接粘贴 AI 的回复或终端里的报错。报错里的个人文件夹名请删掉
+    validations: {required: true}
+  - type: textarea
+    id: source
+    attributes:
+      label: 去掉敏感信息的原文片段
+      description: 漏项或误判时请填写。表格写出表头和一两行，真实名称换成“甲公司”这类说法
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望的结果
+      placeholder: 例如：这一条应该列为废标红线
+  - type: input
+    id: env
+    attributes:
+      label: AI 工具、系统和文件格式
+      placeholder: 例如：Claude Code，Windows 11，Word
+  - type: checkboxes
+    id: sanitized
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 以上内容不含真实的单位、姓名、价格、编号和印章
+          required: true
