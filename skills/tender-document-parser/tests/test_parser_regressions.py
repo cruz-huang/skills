@@ -65,19 +65,40 @@ class ParserRegressionTests(unittest.TestCase):
             "120（万元）": 1_200_000,
             "人民币壹佰万元整（¥1,000,000.00元）": 1_000_000,
             "（大写）壹佰万元整（小写：1000000元）": 1_000_000,
+            "（大写）人民币壹佰万元整（小写）¥1000000": 1_000_000,
+            "1000000元（大写：壹佰万元整）": 1_000_000,
+            "壹佰贰拾万零伍佰元整": 1_200_500,
+            "一亿二千万元": 120_000_000,
+            "1,234.56元，含税": 1234.56,
+            "1,234.56万元，含税": 12_345_600,
+            "500（单位：万元）": 5_000_000,
         }.items():
             with self.subTest(raw=raw):
                 self.assertEqual(expected, PARSER.parse_money(raw))
         self.assertEqual(1_200_000, PARSER.parse_money("120", "万"))
+        self.assertEqual(12_345_600, PARSER.parse_money("1,234.56，含税", "万"))
 
     def test_uncertain_money_is_never_guessed(self) -> None:
-        for raw in ("1200", "100-200万元", "100万元-200万元", "100万美元", "50元/台", "1,2000元", "1亿2000", "壹佰万元整", "投标总价的2%"):
+        for raw in ("1200", "100-200万元", "100万元-200万元", "100万美元", "50元/台", "1,2000元", "1亿2000", "投标总价的2%",
+                    "1200（美元）", "1200（元/台）", "100万元（美元）", "100万元（每台）", "100万元、200万元", "1.200.50元", "100余万元",
+                    "壹佰万元整（¥100,000.00）", "100000元（大写：壹佰万元整）", "一二万元", "1 200 000元"):
             with self.subTest(raw=raw):
                 self.assertIsNone(PARSER.parse_money(raw))
 
     def test_budget_in_project_info(self) -> None:
         self.assertEqual(120_000_000, PARSER.extract_project_info("最高投标限价：1.2亿元。")["budget"])
         self.assertEqual(5_000_000, PARSER.extract_project_info("最高限价（万元）：500")["budget"])
+        self.assertEqual(12_345_600, PARSER.extract_project_info("最高投标限价（万元）：1,234.56，含税")["budget"])
+        self.assertEqual(5_000_000, PARSER.extract_project_info("最高限价（单位：人民币万元，含税）：500")["budget"])
+        self.assertEqual(800_000, PARSER.extract_project_info("最高投标限价：\n人民币800000元")["budget"])
+        for note in ("美元", "元/台", "万元/年", "%", "单价，元"):
+            with self.subTest(note=note):
+                info = PARSER.extract_project_info(f"最高投标限价（{note}）：1200")
+                self.assertNotIn("budget", info)
+                self.assertIn("1200", info["budget_text"])
+        self.assertIn("1200", PARSER.extract_project_info("最高投标限价：\n1200")["budget_text"])
+        clause = PARSER.extract_project_info("投标保证金：\n1. 投标人应在截止前提交。\n投标保证金（万元）：\n1、见公告")
+        self.assertFalse([key for key in clause if key.startswith("bid_bond")])
         info = PARSER.extract_project_info("最高投标限价：1200\n投标保证金：详见第3章")
         self.assertNotIn("budget", info)
         self.assertIn("1200", info["budget_text"])

@@ -725,75 +725,143 @@ def full_text(blocks: list[dict[str, Any]]) -> str:
     return "\n".join(block["text"] for block in blocks if block.get("text"))
 
 
-MONEY_NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|\d+(?:\.\d+)?(?![\d,.])")
-MONEY_SCALES = {"亿": 10**8, "千万": 10**7, "百万": 10**6, "十万": 10**5, "万": 10**4, "千": 10**3, "百": 100}
-MONEY_SCALE_RE = re.compile("|".join(MONEY_SCALES))
-MONEY_WORDS_RE = re.compile(r"^\(?(?:大写[:)]?)?\s*[零〇一二三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟元圆角分整正]{2,}")
+MONEY_SCALES = {"亿": 10**8, "千万": 10**7, "百万": 10**6, "十万": 10**5, "万": 10**4, "千": 10**3, "百": 100, "": 1}
+MONEY_SCALE_RE = re.compile("亿|千万|百万|十万|万|千|百")
+MONEY_NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+MONEY_WORDS_RE = re.compile(r"[零〇一二三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟元圆角分整正]{2,}")
+MONEY_UNIT_NOTE_RE = re.compile(r"人民币|单位|不?含税|大写|小写|[¥:,、\s]")
+# 金额后面紧跟这些，说明是外币、单价或几个金额并列，不能当成人民币总额。
+MONEY_NOT_TOTAL_RE = re.compile(
+    r"[(,]?\s*(?:每|单价|/|美元|美金|欧元|港币|港元|澳元|日元|韩元|英镑|新台币|USD|EUR|HKD|GBP|JPY)|[,、]\s*(?:人民币)?\s*¥?\s*\d"
+)
 MONEY_LABELS = (
     ("budget", r"(?:预算金额|采购预算|最高(?:投标|响应)?限价|上限价|控制价)"),
     ("bid_bond", r"投标保证金"),
 )
 
 
-def parse_money(text: str, unit_hint: str = "") -> float | None:
-    """把一句话开头的金额换算成元。写法认不准（没写单位、区间、外币、单价）就返回 None，不猜。"""
-    value = unicodedata.normalize("NFKC", text).strip()
-    value = re.sub(r"^(?:约|为|是|不超过|小写[:)]?)*\s*", "", value)
-    words = MONEY_WORDS_RE.match(value.removeprefix("人民币").strip())
-    if words:  # “壹佰万元整（¥1,000,000.00）”取括号里的数字；只有大写时交给人看
-        value = re.sub(r"^[\s(]*(?:小写)?[:)\s]*", "", value.removeprefix("人民币").strip()[words.end():])
-    value = value.removeprefix("人民币").strip()
+def money_from_words(words: str) -> Decimal | None:
+    """“壹佰贰拾万元整” → 1200000。写法不规范返回 None。"""
+    digits = {ch: value for group in ("零一二三四五六七八九", "〇壹贰叁肆伍陆柒捌玖") for value, ch in enumerate(group)}
+    units = {"十": 10, "拾": 10, "百": 100, "佰": 100, "千": 1000, "仟": 1000}
+    total = section = Decimal(0)
+    digit: int | None = None
+    closed = False
+    for ch in words:
+        if ch in digits:
+            if digit:  # 两个数字连写，如“一二”
+                return None
+            digit = digits[ch]
+        elif ch in units:
+            section += (1 if digit is None else digit) * units[ch]
+            digit = None
+        elif ch == "万":
+            total, section, digit, closed = total + (section + (digit or 0)) * 10**4, Decimal(0), None, True
+        elif ch == "亿":
+            total, section, digit, closed = (total + section + (digit or 0)) * 10**8, Decimal(0), None, True
+        elif ch in "元圆":
+            total, section, digit, closed = total + section + (digit or 0), Decimal(0), None, True
+        elif ch in "角分":
+            total, digit = total + Decimal(digit or 0) / (10 if ch == "角" else 100), None
+    return total if closed and not section and not digit else None
+
+
+def money_from_digits(value: str, unit_hint: str | None) -> tuple[Decimal, str] | None:
+    """读开头的数字金额，返回（元，剩余文字）。没写单位时用 unit_hint；都没有返回 None。"""
     yuan_sign = value.startswith("¥")
     value = value.removeprefix("¥").strip()
-
     total = Decimal(0)
     last_scale: int | None = None
     while True:
-        number = MONEY_NUMBER_RE.match(value)
-        if not number:
+        token = re.match(r"\d[\d,.]*", value)
+        if not token:
             break
-        amount = Decimal(number.group(0).replace(",", ""))
-        value = value[number.end():].lstrip()
-        scale = MONEY_SCALE_RE.match(value)
-        if not scale:
-            if last_scale is None and not re.match(r"[元圆]", value):
-                bracket = re.match(r"\(\s*(?:人民币|单位[::]?)?\s*((?:亿|百万|千万|万)?)元\s*\)", value)
-                unit = bracket.group(1) if bracket else unit_hint
-                if bracket:
-                    value = value[bracket.end():]
-                elif not unit_hint and not yuan_sign:
-                    return None
-                amount *= MONEY_SCALES.get(unit, 1)
-            elif last_scale is not None and not re.match(r"[元圆]", value):
-                return None  # “1亿2000”后面缺单位
-            total += amount
-            last_scale = 1
-            break
-        size = MONEY_SCALES[scale.group(0)]
-        if last_scale is not None and size >= last_scale:
+        # 整段数字一起取再校验，不让正则退回去截掉小数或后几位。
+        number = token.group(0).rstrip(",.")
+        if not MONEY_NUMBER_RE.fullmatch(number):
             return None
-        total += amount * size
-        last_scale = size
-        value = value[scale.end():].lstrip()
-    if last_scale is None:
+        amount = Decimal(number.replace(",", ""))
+        value = value[len(number):].lstrip()
+        scale = MONEY_SCALE_RE.match(value)
+        if scale:
+            size = MONEY_SCALES[scale.group(0)]
+            if last_scale is not None and size >= last_scale:
+                return None
+            total, last_scale, value = total + amount * size, size, value[scale.end():].lstrip()
+            continue
+        if re.match(r"[元圆]", value):
+            return total + amount, value
+        if last_scale is not None:  # “1亿2000”后面缺单位
+            return None
+        bracket = re.match(r"\(([^()]*元[^()]*)\)", value)
+        if bracket:
+            unit_hint, value = money_unit(bracket.group(1)), value[bracket.end():]
+        elif unit_hint is None and yuan_sign:
+            unit_hint = ""
+        if unit_hint is None:
+            return None
+        return amount * MONEY_SCALES[unit_hint], value
+    return (total, value) if last_scale is not None else None
+
+
+def money_unit(note: str) -> str | None:
+    """“单位：人民币万元” → “万”，“元” → “”。外币、单价等认不准的返回 None。"""
+    rest = MONEY_UNIT_NOTE_RE.sub("", unicodedata.normalize("NFKC", note))
+    match = re.fullmatch(r"(亿|千万|百万|十万|万|千)?元", rest)
+    return (match.group(1) or "") if match else None
+
+
+def parse_money(text: str, unit_hint: str | None = None) -> float | None:
+    """把一句话开头的金额换算成元。写法认不准（没写单位、区间、外币、单价、大小写不符）就返回 None，不猜。"""
+    value = unicodedata.normalize("NFKC", text).strip()
+    value = re.sub(r"^(?:约|为|是|不超过|人民币|\(?[大小]写[:)]?|\s)*", "", value)
+    words = MONEY_WORDS_RE.match(value)
+    if words:
+        total = money_from_words(words.group(0))
+        value = value[words.end():].lstrip()
+    else:
+        parsed = money_from_digits(value, unit_hint)
+        if parsed is None:
+            return None
+        total, value = parsed
+        value = re.sub(r"^[元圆][整正]?", "", value).lstrip()
+    if total is None or MONEY_NOT_TOTAL_RE.match(value):
         return None
-    value = re.sub(r"^[元圆][整正]?", "", value).lstrip()
-    if value and not re.match(r"[,.;:。、)\]|\n(]|人民币|以[内下]|含税|不含税|整", value):
-        return None  # 后面跟着“美元”“/台”“-200万元”等
-    if re.match(r"\(?\s*(?:美元|欧元|港币|港元|日元|英镑|USD|EUR|HKD)", value):
+    if value and not re.match(r"[,.;:。、)\]|\n(]|人民币|以[内下]|不?含税|[大小]写|整", value):
         return None
+    # 大写、小写都写了就要一致；不一致交给人看。
+    other = re.match(r"[(,]?\s*(?:人民币|[大小]写|[:)\s])*(?=¥?\s*\d|[零一二三四五六七八九壹贰叁肆伍陆柒捌玖拾])", value)
+    if other:
+        value = value[other.end():]
+        second = MONEY_WORDS_RE.match(value)
+        if second and not words:
+            if money_from_words(second.group(0)) != total:
+                return None
+        elif words and re.match(r"¥?\s*\d", value):
+            parsed = money_from_digits(value, unit_hint)
+            if parsed is None or parsed[0] != total:
+                return None
     return float(total)
 
 
 def extract_money_info(text: str) -> dict[str, Any]:
     """金额统一换算成元；认不准的写进 `<字段>_text`，保留原文待人工确认。"""
     info: dict[str, Any] = {}
+    blank = r"[ \t　]*"
     for key, label in MONEY_LABELS:
-        pattern = re.compile(label + r"[ \t　]*(?:[（(]([^（）()\n]{0,12})[）)])?[ \t　]*([：:]|为)[ \t　]*([^\n。；;]+)")
+        pattern = re.compile(
+            label + blank + r"(?:[（(]([^（）()\n]{0,40})[）)])?" + blank + r"(?:[：:]|为)" + blank + r"(\n\s*)?([^\n。；;]+)"
+        )
         for match in pattern.finditer(text):
-            hint = re.search(r"(亿|千万|百万|万)?元", match.group(1) or "")
-            raw = compact(match.group(3))
-            amount = parse_money(raw, (hint.group(1) or "元") if hint else "")
+            note, next_line, raw = match.group(1) or "", match.group(2), compact(match.group(3))
+            if next_line and (
+                re.match(r"\d{1,2}\s*[.、)）](?!\d)", raw) or not re.match(r"[\d¥￥（(]|人民币|[大小]写|[壹贰叁肆伍陆柒捌玖拾]", raw)
+            ):
+                continue  # 冒号后另起的是编号条款或普通段落，不是金额
+            unit = money_unit(note)
+            # 括号里除了“含税”这类说明还有别的字，又不是认得的单位，就不换算。
+            odd_note = unit is None and MONEY_UNIT_NOTE_RE.sub("", unicodedata.normalize("NFKC", note)) != ""
+            amount = None if odd_note else parse_money(raw, unit)
             if amount is not None:
                 info[key], info[f"{key}_unit"] = amount, "元"
                 info.pop(f"{key}_text", None)
