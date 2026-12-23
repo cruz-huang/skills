@@ -23,6 +23,9 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from output_guard import ensure_safe_outputs  # noqa: E402
+
 
 DEFAULT_STATE = Path(tempfile.gettempdir()) / "bid-html-preview-current.json"
 DEFAULT_TMP_ROOT = Path(tempfile.gettempdir()) / "bid-html-preview"
@@ -113,6 +116,10 @@ def publish(args: argparse.Namespace) -> int:
         raise SystemExit(f"ERROR: only .html/.htm files can be previewed: {html_path}")
 
     state_path = Path(args.state).expanduser().resolve()
+    try:
+        ensure_safe_outputs([state_path], [html_path])
+    except ValueError as exc:
+        raise SystemExit(f"ERROR: {exc}") from exc
     if state_path.exists() and not args.keep_existing:
         stop_preview(state_path)
 

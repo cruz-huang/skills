@@ -24,15 +24,20 @@ from zipfile import ZipFile
 
 from lxml import etree
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from output_guard import ensure_safe_outputs  # noqa: E402
+
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 HEADER_FOOTER_RE = re.compile(r"word/(?:header|footer)\d*\.xml")
 # 页面图像比对：裁掉上下页眉页脚带（页码后移不算改动），缩成小灰度图再分级，
+# 带签章控件的页另按整页再比一次，页底的章才不会被裁掉。
 # 抗锯齿造成的个别像素差异不算改动。
 VISUAL_BAND = 0.06
 VISUAL_SIZE = (96, 136)
 VISUAL_LEVELS = 16
 VISUAL_CELL_DELTA = 2
 VISUAL_CHANGED_RATIO = 0.001
+SEAL_SUBTYPES = {"/Widget", "/Stamp"}
 PAGE_NUMBER_RE = re.compile(r"第\s*\d+\s*页(?:\s*[，,]?\s*共\s*\d+\s*页)?")
 
 
@@ -141,9 +146,29 @@ def pdf_pages(path: Path) -> list[str]:
     return [page.extract_text() or "" for page in PdfReader(str(path)).pages]
 
 
-def page_images(path: Path) -> list[bytes]:
+class PageImage(bytes):
+    """裁掉页眉页脚带的分级像素；带签章控件的页另存整页像素。"""
+
+    full: bytes = b""
+    sealed: bool = False
+
+
+def shrink(image) -> bytes:
+    step = 256 // VISUAL_LEVELS
+    return bytes(value // step for value in image.resize(VISUAL_SIZE).tobytes())
+
+
+def sealed_pages(path: Path) -> set[int]:
+    """带签章控件或图章批注的页，从 0 起。"""
+    from pypdf import PdfReader
+    return {index for index, page in enumerate(PdfReader(str(path)).pages)
+            if any(item.get_object().get("/Subtype") in SEAL_SUBTYPES for item in page.get("/Annots") or [])}
+
+
+def page_images(path: Path) -> list[PageImage]:
     """每页一张小灰度图（分级后的像素），渲染时画出签章控件层。"""
     import pypdfium2 as pdfium
+    sealed = sealed_pages(path)
     document = pdfium.PdfDocument(str(path))
     try:
         document.init_forms()  # 不先 init_forms，独立控件形式的印章不会画出来
@@ -154,9 +179,9 @@ def page_images(path: Path) -> list[bytes]:
             image = bitmap.to_pil().convert("L")
             width, height = image.size
             band = int(height * VISUAL_BAND)
-            image = image.crop((0, band, width, height - band)).resize(VISUAL_SIZE)
-            step = 256 // VISUAL_LEVELS
-            images.append(bytes(value // step for value in image.getdata()))
+            pixels = PageImage(shrink(image.crop((0, band, width, height - band))))
+            pixels.full, pixels.sealed = shrink(image), index in sealed
+            images.append(pixels)
             page.close()
         return images
     finally:
@@ -164,6 +189,15 @@ def page_images(path: Path) -> list[bytes]:
 
 
 def image_changed(old: bytes, new: bytes) -> bool:
+    if pixels_changed(old, new):
+        return True
+    # 任一版带签章控件，就把页眉页脚带也比上；页码变了会多报一页，不会漏掉章。
+    if getattr(old, "sealed", False) or getattr(new, "sealed", False):
+        return pixels_changed(old.full, new.full)
+    return False
+
+
+def pixels_changed(old: bytes, new: bytes) -> bool:
     if len(old) != len(new):
         return True
     differing = sum(abs(a - b) >= VISUAL_CELL_DELTA for a, b in zip(old, new))
@@ -270,6 +304,10 @@ def main() -> int:
     if missing:
         print("ERROR: 文件不存在：" + "、".join(missing))
         return 2
+    try:
+        ensure_safe_outputs([args.json_out, args.diff_out], [p for pair in pairs for p in pair])
+    except ValueError as exc:
+        parser.error(str(exc))
     result: dict = {}
     diff: list[str] = []
     if args.old_docx:

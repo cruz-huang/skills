@@ -123,6 +123,54 @@ class RenderHtmlReportTests(unittest.TestCase):
         self.assertIn("<strong>需修改后复验</strong>", output)
         self.assertIn("1项受限未执行", output)
 
+    def p2_only_report(self, lead: str) -> str:
+        """盖章版，只剩 1 项 P2，总论首句由参数给出。"""
+        md = FULL_SAMPLE.read_text(encoding="utf-8")
+        md = re.sub(r"(?s)### P1 重大风险.*?(?=### P2)", "", md)
+        md = re.sub(r"\| P1 \|", "| 通过 |", md)
+        md = re.sub(r"(?m)^(\| 通过 \|.*\|)[^|\n]*关联 P1-01[^|\n]*\|$", r"\1 已核对。 |", md)
+        md = re.sub(r"(?m)^1\. 先处理 P1-01：.*$", "1. 先处理 P2-01。", md)
+        section = re.search(r"(?ms)^## 总论与提交判断\n.*?(?=^## )", md).group(0)
+        return md.replace(section, f"## 总论与提交判断\n\n{lead}当前存在 1 项 P2。\n\n")
+
+    def test_first_screen_never_softens_the_verdict(self) -> None:
+        cases = {
+            "结论：不建议提交。": "不建议提交",
+            "结论：有条件通过。": "需整改后提交",
+            "结论：通过，建议提交。": "建议提交",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            source, output_path = Path(directory) / "r.md", Path(directory) / "r.html"
+            for lead, decision in cases.items():
+                with self.subTest(lead=lead):
+                    source.write_text(self.p2_only_report(lead), encoding="utf-8")
+                    render(source, output_path, "sealed_final_review")
+                    self.assertIn(f"<strong>{decision}</strong>", output_path.read_text(encoding="utf-8"))
+
+    def test_strict_check_rejects_stale_or_edited_html(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source, output_path = Path(directory) / "r.md", Path(directory) / "r.html"
+            md = self.p2_only_report("结论：不建议提交。")
+            source.write_text(md, encoding="utf-8")
+            render(source, output_path, "sealed_final_review")
+            good = output_path.read_text(encoding="utf-8")
+            suggestion = re.search(r'<span class="field-label suggest">建议</span>([^<]+)', good).group(1)
+
+            def check() -> str:
+                return subprocess.run(
+                    [sys.executable, str(VALIDATOR), "--structure-only", "--strict", "--stage", "sealed_final_review", "--md", str(source)],
+                    capture_output=True, text=True, encoding="utf-8",
+                ).stdout
+
+            self.assertIn("OK", check())
+            source.write_text(md.replace(suggestion, "改用新的整改办法"), encoding="utf-8")
+            stale = check()
+            self.assertIn("指纹不符", stale)
+            self.assertIn("“建议”和 Markdown 不一致", stale)
+            source.write_text(md, encoding="utf-8")
+            output_path.write_text(good.replace("<strong>不建议提交</strong>", "<strong>建议提交</strong>"), encoding="utf-8")
+            self.assertIn("首屏判断和总论矛盾", check())
+
     def test_verdict_conflicting_with_ledger_fails(self) -> None:
         md = SPOT_SAMPLE.read_text(encoding="utf-8").replace("结论：需处理 1 项 P1 后复查。", "结论：通过，建议提交。")
         with tempfile.TemporaryDirectory() as directory:

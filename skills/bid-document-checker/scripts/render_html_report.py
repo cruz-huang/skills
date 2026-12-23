@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import validate_report  # noqa: E402  总论结论的解析和一致性规则只维护一份
+from output_guard import ensure_safe_outputs  # noqa: E402
 
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
@@ -33,14 +34,6 @@ STATUS_CLASS = {
 }
 
 
-# 首屏判断卡按阶段说话：标签、可进入、需修改、不建议。与 html-report-stage-profiles.md 一致。
-STAGE_DECISIONS = {
-    "chapter_review": ("合并判断", "可进入合并", "需修改后合并", "不建议合并"),
-    "draft_review": ("定稿判断", "可进入定稿", "需补齐后再定稿", "不建议进入定稿"),
-    "final_content_review": ("签章判断", "可进入签章", "需修正后签章", "不建议签章"),
-    "sealed_final_review": ("提交判断", "建议提交", "需整改后提交", "不建议提交"),
-    "spot": ("复核判断", "本范围可关闭", "需修改后复验", "本范围不通过"),
-}
 STAGE_ALIASES = {
     "chapter": "chapter_review",
     "draft": "draft_review",
@@ -174,6 +167,7 @@ def parse_next_steps(md: str) -> list[str]:
 
 
 def parse_conclusion(md: str) -> tuple[str, str]:
+    """返回（结论：negative / conditional / pass，总论首段）。"""
     markdown_section(md, "总论与提交判断")
     lead = validate_report.conclusion_lead(md)
     if not lead:
@@ -182,7 +176,7 @@ def parse_conclusion(md: str) -> tuple[str, str]:
     validate_report.validate_verdict(md, errors)
     if errors:
         raise ValueError("；".join(error.removeprefix("ERROR: ") for error in errors))
-    return VERDICT_LABELS[validate_report.parse_verdict(lead) or "conditional"], lead
+    return validate_report.parse_verdict(lead) or "conditional", lead
 
 
 def resolve_stage(stage: str | None, label: str) -> str:
@@ -191,22 +185,6 @@ def resolve_stage(stage: str | None, label: str) -> str:
         return STAGE_ALIASES.get(stage, stage)
     inferred = infer_stage(label)
     return "sealed_final_review" if stage == "full" and inferred == "spot" else inferred
-
-
-def stage_decision(stage: str, counts: dict[str, int], limited: int, accepted: int) -> tuple[str, str, str]:
-    """返回（判断标签，判断结论，说明）。P0 → 不建议；P1 或受限 → 需修改；其余 → 可进入。"""
-    label, positive, conditional, negative = STAGE_DECISIONS[stage]
-    if counts["P0"]:
-        return label, negative, "P0未清零，先完成阻断整改"
-    if counts["P1"]:
-        return label, conditional, "关闭P1并完成窄复查"
-    if limited:
-        return label, conditional, f"{limited}项受限未执行，补齐核验后再判断"
-    if accepted:
-        return label, f"{positive}，风险已接受", f"{accepted}项风险由用户接受，仍需落实"
-    if counts["P2"]:
-        return label, positive, f"{counts['P2']}项P2建议处理"
-    return label, positive, "按当前检查范围未发现阻断"
 
 
 def issue_title(problem: str) -> str:
@@ -409,6 +387,7 @@ def render(args: argparse.Namespace) -> Path:
     md_path = Path(args.md).resolve()
     output_path = Path(args.html).resolve()
     template_path = Path(args.template).resolve()
+    ensure_safe_outputs([output_path], [md_path, template_path])
     md = md_path.read_text(encoding="utf-8")
     template = template_path.read_text(encoding="utf-8")
     info = parse_key_value_table(markdown_section(md, "报告信息"))
@@ -427,7 +406,8 @@ def render(args: argparse.Namespace) -> Path:
     limited_count = sum(row["状态"] in {"受限", "受限未执行", "未执行"} for rows in details.values() for row in rows)
     done_count = sum(len(rows) for rows in details.values()) - limited_count
     stage = resolve_stage(args.stage, info.get("检查阶段", ""))
-    decision_label, submission, submission_note = stage_decision(stage, counts, limited_count, len(accepted))
+    decision = validate_report.decision_level(verdict, counts, limited_count, len(accepted))
+    decision_label, submission, submission_note = validate_report.stage_decision(stage, verdict, counts, limited_count, len(accepted))
     if counts["P0"]:
         p0_summary, p0_note = f"{counts['P0']}项P0未清零", "存在废标或提交阻断风险"
     elif counts["P1"]:
@@ -441,7 +421,8 @@ def render(args: argparse.Namespace) -> Path:
         "{{项目名称}}": project_name,
         "{{项目编号}}": project_id,
         "{{检查阶段}}": info.get("检查阶段", "未提供"),
-        "{{通过/有条件通过/不通过}}": verdict,
+        "{{通过/有条件通过/不通过}}": VERDICT_LABELS[verdict],
+        "{{源Markdown指纹}}": validate_report.markdown_digest(md),
         "{{总论摘要：写明 P0/P1/P2 数量、是否建议提交、最关键整改方向}}": lead,
         "{{阶段判断标签}}": decision_label,
         "{{阶段判断结论}}": submission,
@@ -477,7 +458,7 @@ def render(args: argparse.Namespace) -> Path:
         if counts[level] == 0:
             output = output.replace(f'<div class="metric {level.lower()}">', '<div class="metric clear">', 1)
 
-    if not (counts["P0"] or counts["P1"] or limited_count):
+    if decision == "pass":
         output = output.replace('<div class="decision-card warning">', '<div class="decision-card good">', 1)
     if counts["P0"]:
         output = output.replace('<div class="decision-card good">\n              <span>阻断风险</span>', '<div class="decision-card warning">\n              <span>阻断风险</span>', 1)

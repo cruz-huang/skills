@@ -11,7 +11,9 @@ import html
 import json
 import re
 import sys
+import unicodedata
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -543,22 +545,40 @@ def pdf_page_segments(page: Any) -> list[tuple[str, Any]]:
 
     表格区域只作为表格输出一次。直接对整页取文字会把表格内容再抽成一遍段落，造成要求重复。
     """
-    tables = sorted(page.find_tables() or [], key=lambda table: table.bbox[1])
+    tables = sorted(page.find_tables() or [], key=lambda table: (table.bbox[1], table.bbox[0]))
     if not tables:
         return [("text", page.extract_text() or "")]
-    x0, top, x1, bottom = page.bbox
-    segments: list[tuple[str, Any]] = []
-    cursor = top
+
+    def outside_text(band_top: float, band_bottom: float) -> str:
+        """这一横条里、所有表格之外的文字。按字符中心点归属，不会重复也不会漏。"""
+
+        def keep(item: dict[str, Any]) -> bool:
+            if item.get("object_type") != "char":
+                return False
+            x, y = (item["x0"] + item["x1"]) / 2, (item["top"] + item["bottom"]) / 2
+            return band_top <= y < band_bottom and not any(
+                table.bbox[0] <= x <= table.bbox[2] and table.bbox[1] <= y <= table.bbox[3] for table in tables
+            )
+
+        return page.filter(keep).extract_text() or ""
+
+    # 高度有重叠的表格（并排的两张表）归为一条横带：先输出表格，再输出表格左右两侧的正文。
+    bands: list[list[Any]] = []
     for table in tables:
-        table_top = max(top, min(table.bbox[1], bottom))
-        table_bottom = max(top, min(table.bbox[3], bottom))
-        if table_top - cursor > 2:
-            segments.append(("text", page.crop((x0, cursor, x1, table_top)).extract_text() or ""))
-        segments.append(("table", table.extract()))
-        cursor = max(cursor, table_bottom)
-    if bottom - cursor > 2:
-        segments.append(("text", page.crop((x0, cursor, x1, bottom)).extract_text() or ""))
-    return segments
+        if bands and table.bbox[1] < bands[-1][1]:
+            bands[-1][1] = max(bands[-1][1], table.bbox[3])
+            bands[-1][2].append(table)
+        else:
+            bands.append([table.bbox[1], table.bbox[3], [table]])
+    segments: list[tuple[str, Any]] = []
+    cursor = float("-inf")
+    for band_top, band_bottom, band_tables in bands:
+        segments.append(("text", outside_text(cursor, band_top)))
+        segments.extend(("table", table.extract()) for table in band_tables)
+        segments.append(("text", outside_text(band_top, band_bottom)))
+        cursor = band_bottom
+    segments.append(("text", outside_text(cursor, float("inf"))))
+    return [(kind, payload) for kind, payload in segments if kind == "table" or payload.strip()]
 
 
 def extract_pdf_blocks(path: Path) -> dict[str, Any]:
@@ -705,6 +725,89 @@ def full_text(blocks: list[dict[str, Any]]) -> str:
     return "\n".join(block["text"] for block in blocks if block.get("text"))
 
 
+MONEY_NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])|\d+(?:\.\d+)?(?![\d,.])")
+MONEY_SCALES = {"亿": 10**8, "千万": 10**7, "百万": 10**6, "十万": 10**5, "万": 10**4, "千": 10**3, "百": 100}
+MONEY_SCALE_RE = re.compile("|".join(MONEY_SCALES))
+MONEY_WORDS_RE = re.compile(r"^\(?(?:大写[:)]?)?\s*[零〇一二三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟元圆角分整正]{2,}")
+MONEY_LABELS = (
+    ("budget", r"(?:预算金额|采购预算|最高(?:投标|响应)?限价|上限价|控制价)"),
+    ("bid_bond", r"投标保证金"),
+)
+
+
+def parse_money(text: str, unit_hint: str = "") -> float | None:
+    """把一句话开头的金额换算成元。写法认不准（没写单位、区间、外币、单价）就返回 None，不猜。"""
+    value = unicodedata.normalize("NFKC", text).strip()
+    value = re.sub(r"^(?:约|为|是|不超过|小写[:)]?)*\s*", "", value)
+    words = MONEY_WORDS_RE.match(value.removeprefix("人民币").strip())
+    if words:  # “壹佰万元整（¥1,000,000.00）”取括号里的数字；只有大写时交给人看
+        value = re.sub(r"^[\s(]*(?:小写)?[:)\s]*", "", value.removeprefix("人民币").strip()[words.end():])
+    value = value.removeprefix("人民币").strip()
+    yuan_sign = value.startswith("¥")
+    value = value.removeprefix("¥").strip()
+
+    total = Decimal(0)
+    last_scale: int | None = None
+    while True:
+        number = MONEY_NUMBER_RE.match(value)
+        if not number:
+            break
+        amount = Decimal(number.group(0).replace(",", ""))
+        value = value[number.end():].lstrip()
+        scale = MONEY_SCALE_RE.match(value)
+        if not scale:
+            if last_scale is None and not re.match(r"[元圆]", value):
+                bracket = re.match(r"\(\s*(?:人民币|单位[::]?)?\s*((?:亿|百万|千万|万)?)元\s*\)", value)
+                unit = bracket.group(1) if bracket else unit_hint
+                if bracket:
+                    value = value[bracket.end():]
+                elif not unit_hint and not yuan_sign:
+                    return None
+                amount *= MONEY_SCALES.get(unit, 1)
+            elif last_scale is not None and not re.match(r"[元圆]", value):
+                return None  # “1亿2000”后面缺单位
+            total += amount
+            last_scale = 1
+            break
+        size = MONEY_SCALES[scale.group(0)]
+        if last_scale is not None and size >= last_scale:
+            return None
+        total += amount * size
+        last_scale = size
+        value = value[scale.end():].lstrip()
+    if last_scale is None:
+        return None
+    value = re.sub(r"^[元圆][整正]?", "", value).lstrip()
+    if value and not re.match(r"[,.;:。、)\]|\n(]|人民币|以[内下]|含税|不含税|整", value):
+        return None  # 后面跟着“美元”“/台”“-200万元”等
+    if re.match(r"\(?\s*(?:美元|欧元|港币|港元|日元|英镑|USD|EUR|HKD)", value):
+        return None
+    return float(total)
+
+
+def extract_money_info(text: str) -> dict[str, Any]:
+    """金额统一换算成元；认不准的写进 `<字段>_text`，保留原文待人工确认。"""
+    info: dict[str, Any] = {}
+    for key, label in MONEY_LABELS:
+        pattern = re.compile(label + r"[ \t　]*(?:[（(]([^（）()\n]{0,12})[）)])?[ \t　]*([：:]|为)[ \t　]*([^\n。；;]+)")
+        for match in pattern.finditer(text):
+            hint = re.search(r"(亿|千万|百万|万)?元", match.group(1) or "")
+            raw = compact(match.group(3))
+            amount = parse_money(raw, (hint.group(1) or "元") if hint else "")
+            if amount is not None:
+                info[key], info[f"{key}_unit"] = amount, "元"
+                info.pop(f"{key}_text", None)
+                break
+            # 有数字或大写金额却认不准才算待确认；“见招标公告”“不收取”不是金额。
+            if (
+                f"{key}_text" not in info
+                and re.search(r"\d|[零一二三四五六七八九十百千壹贰叁肆伍陆柒捌玖拾佰仟]+[万亿元圆]", raw)
+                and not re.match(r"详?见|按|无|免|不收|不要求|不需", raw)
+            ):
+                info[f"{key}_text"] = truncate(compact(match.group(0)), 60)
+    return info
+
+
 def extract_project_info(text: str) -> dict[str, Any]:
     info: dict[str, Any] = {}
     simple_patterns = {
@@ -728,18 +831,7 @@ def extract_project_info(text: str) -> dict[str, Any]:
                 info[key] = value
                 break
 
-    money_patterns = [
-        ("budget", r"(?:预算金额|采购预算|最高(?:投标|响应)?限价|上限价|控制价)[：:]\s*(?:人民币)?\s*([0-9,.]+)\s*(万元|元)?"),
-        ("bid_bond", r"投标保证金[：:]\s*(?:人民币)?\s*([0-9,.]+)\s*(万元|元)?"),
-    ]
-    for key, pattern in money_patterns:
-        match = re.search(pattern, text)
-        if not match:
-            continue
-        value = float(match.group(1).replace(",", ""))
-        unit = match.group(2) or "元"
-        info[key] = value * 10000 if unit == "万元" else value
-        info[f"{key}_unit"] = "元"
+    info.update(extract_money_info(text))
 
     validity = re.search(r"投标有效期[：:：]?\s*([0-9]+)\s*(?:天|日历天|日)", text)
     if validity:
@@ -1788,6 +1880,9 @@ def build_compat_result(
     project_info = extract_project_info(text)
     if not project_info.get("name"):
         warnings.append("未提取到项目名称")
+    for key, _ in MONEY_LABELS:
+        if project_info.get(f"{key}_text"):
+            warnings.append(f"{PROJECT_INFO_LABELS[key]}没认准，请按原文确认金额和单位：{project_info[f'{key}_text']}")
     for category, label in [
         ("scoring", "评分标准"),
         ("technical", "技术要求"),
@@ -3314,6 +3409,8 @@ PROJECT_INFO_LABELS = {
     "bid_bond": "投标保证金",
     "validity_days": "投标有效期",
     "consortium": "联合体投标",
+    "budget_text": "预算/最高限价（待确认，原文）",
+    "bid_bond_text": "投标保证金（待确认，原文）",
 }
 STATUS_LABELS = {
     "pass": "通过",
@@ -4016,10 +4113,20 @@ def main() -> int:
     timeline_matrix_path = (out_dir / f"{prefix}timeline_matrix.json").resolve()
     manifest_path = (out_dir / f"{prefix}parse_manifest.json").resolve()
 
-    print(f"正在解析：{source_file}")
-    result, raw_doc, requirements_doc, fatal_doc, scoring_doc, manual_review_md = parse_tender(source_file)
     fixed_formats_json_path = (out_dir / f"{prefix}fixed_formats.json").resolve()
     fixed_formats_md_path = (out_dir / f"{prefix}fixed_formats.md").resolve()
+    output_paths = [
+        parse_result_path, report_path, html_report_path, raw_blocks_path, requirements_path, fatal_checklist_path,
+        scoring_matrix_path, manual_review_path, material_checklist_json_path, material_checklist_path,
+        material_checklist_xlsx_path, timeline_matrix_path, manifest_path, fixed_formats_json_path, fixed_formats_md_path,
+    ]
+    for path in output_paths:
+        if path.exists() and source_file.exists() and path.samefile(source_file):
+            print(f"ERROR: 输出文件和招标文件相同，会盖掉原件，请换一个 --out-dir：{path}", file=sys.stderr)
+            return 2
+
+    print(f"正在解析：{source_file}")
+    result, raw_doc, requirements_doc, fatal_doc, scoring_doc, manual_review_md = parse_tender(source_file)
     safe_blocks = [
         block
         for block in raw_doc["blocks"]

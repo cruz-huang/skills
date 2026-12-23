@@ -13,6 +13,7 @@ import argparse
 import json
 import logging
 import sys
+import unicodedata
 from pathlib import Path
 
 import pypdfium2 as pdfium
@@ -33,31 +34,52 @@ def seal_layers(path: Path) -> dict[int, int]:
     return layers
 
 
+def output_paths(path: Path, out_dir: Path, pages: list[int] | None = None, name: str | None = None) -> dict[int, Path]:
+    """{页码: 图片路径}，只计算不写文件。"""
+    document = pdfium.PdfDocument(str(path))
+    try:
+        total = len(document)
+    finally:
+        document.close()
+    numbers = pages or list(range(1, total + 1))
+    outside = [n for n in numbers if not 1 <= n <= total]
+    if outside:
+        raise ValueError(f"{path.name} 只有 {total} 页，没有第 {outside} 页")
+    stem = name or path.stem
+    return {n: out_dir / (f"{stem}.png" if total == 1 else f"{stem}_{n:02d}.png") for n in numbers}
+
+
+def check_collisions(plans: list[tuple[Path, dict[int, Path]]]) -> None:
+    """几份 PDF 会写到同一张图片时报错。大小写不同、字符组合方式不同也算同名。"""
+    owners: dict[str, Path] = {}
+    for path, targets in plans:
+        for target in targets.values():
+            key = unicodedata.normalize("NFC", str(target)).casefold()
+            if key in owners:
+                raise ValueError(f"{owners[key]} 和 {path} 都会写到 {target}，后写的会盖掉先写的。请分开转，各用一个 --out-dir")
+            owners[key] = path
+
+
 def convert(path: Path, out_dir: Path, dpi: int = 200, pages: list[int] | None = None, name: str | None = None) -> dict:
+    targets = output_paths(path, out_dir, pages, name)
     layers = seal_layers(path)
     scale = dpi / 72
     with_forms = pdfium.PdfDocument(str(path))
     with_forms.init_forms()
     bare = pdfium.PdfDocument(str(path))
     total = len(with_forms)
-    numbers = pages or list(range(1, total + 1))
-    outside = [n for n in numbers if not 1 <= n <= total]
-    if outside:
-        raise ValueError(f"{path.name} 只有 {total} 页，没有第 {outside} 页")
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = name or path.stem
     outputs, invisible = [], []
-    for number in numbers:
+    for number, target in targets.items():
         image = with_forms[number - 1].render(scale=scale, may_draw_forms=True).to_pil().convert("RGB")
         if number in layers:
             plain = bare[number - 1].render(scale=scale, may_draw_forms=False, draw_annots=False).to_pil().convert("RGB")
             if ImageChops.difference(image, plain).getbbox() is None:
                 invisible.append(number)
-        target = out_dir / (f"{stem}.png" if total == 1 else f"{stem}_{number:02d}.png")
         image.save(target)
         outputs.append(str(target))
     return {"source": str(path), "pages": total, "images": outputs,
-            "seal_pages": {str(k): v for k, v in layers.items() if k in numbers},
+            "seal_pages": {str(k): v for k, v in layers.items() if k in targets},
             "seal_not_visible": invisible}
 
 
@@ -72,16 +94,17 @@ def main() -> int:
     if args.name and len(args.pdfs) > 1:
         parser.error("--name 只能用于单个 PDF")
     pages = [int(x) for x in args.pages.split(",")] if args.pages else None
-    results = []
-    for path in args.pdfs:
-        if not path.is_file():
-            print(f"ERROR: 文件不存在：{path}")
-            return 2
-        try:
-            results.append(convert(path, args.out_dir, args.dpi, pages, args.name))
-        except ValueError as exc:
-            print(f"ERROR: {exc}")
-            return 2
+    missing = [str(path) for path in args.pdfs if not path.is_file()]
+    if missing:
+        print("ERROR: 文件不存在：" + "、".join(missing))
+        return 2
+    try:
+        # 先算好全部输出路径，有冲突就一张也不写。
+        check_collisions([(path, output_paths(path, args.out_dir, pages, args.name)) for path in args.pdfs])
+        results = [convert(path, args.out_dir, args.dpi, pages, args.name) for path in args.pdfs]
+    except ValueError as exc:
+        print(f"ERROR: {exc}")
+        return 2
     print(json.dumps(results, ensure_ascii=False, indent=2))
     sealed = [r for r in results if r["seal_pages"]]
     if sealed:

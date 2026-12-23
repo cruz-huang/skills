@@ -144,6 +144,32 @@ class VisualCompareTest(unittest.TestCase):
         result, _ = compare.compare_pdf(self.old, self.new)
         self.assertEqual(result["affected_new_pages"], [])
 
+    def test_removed_seal_at_page_bottom_is_found(self):
+        from pypdf import PdfWriter
+        from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject
+
+        def rect(*values):
+            return ArrayObject(FloatObject(value) for value in values)
+
+        for path, sealed in ((self.old, True), (self.new, False)):
+            writer = PdfWriter()
+            page = writer.add_blank_page(595, 842)
+            if sealed:
+                look = DecodedStreamObject()
+                look.set_data(b"1 0 0 rg 0 0 80 30 re f")
+                look.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Form"),
+                             NameObject("/BBox"): rect(0, 0, 80, 30)})
+                stamp = DictionaryObject({
+                    NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Stamp"),
+                    NameObject("/Rect"): rect(400, 8, 480, 38),  # 完全落在页底 6% 里
+                    NameObject("/AP"): DictionaryObject({NameObject("/N"): writer._add_object(look)}),
+                })
+                page[NameObject("/Annots")] = ArrayObject([writer._add_object(stamp)])
+            writer.write(str(path))
+        result, _ = compare.compare_pdf(self.old, self.new)
+        self.assertEqual(result["visual_compare"], "done")
+        self.assertEqual(result["affected_new_pages"], [1])
+
     def test_render_failure_is_reported_as_limited(self):
         scanned_pdf(self.old, [None])
         scanned_pdf(self.new, [None])

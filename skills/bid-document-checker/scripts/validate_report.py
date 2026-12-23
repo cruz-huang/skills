@@ -16,6 +16,9 @@ import sys
 from html import unescape
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from output_guard import ensure_safe_outputs  # noqa: E402
+
 
 REQUIRED_GROUPS = [
     "PRE",
@@ -147,7 +150,7 @@ def validate_verdict(md: str, errors: list[str]) -> None:
         return
     levels = issue_ids_by_level(current_issue_section(md))
     limited = any(
-        record.get("状态", "") in {"受限", "受限未执行", "未执行"} for record in markdown_detail_records(md)
+        record.get("状态", "") in LIMITED_STATES for record in markdown_detail_records(md)
     )
     if levels["P0"] and verdict != "negative":
         add_error(errors, "存在 P0 时总论结论必须是不通过或不建议提交")
@@ -155,6 +158,98 @@ def validate_verdict(md: str, errors: list[str]) -> None:
         add_error(errors, "存在未关闭 P1 时总论结论不能是无保留通过")
     elif limited and verdict == "pass":
         add_error(errors, "存在受限未执行项时总论结论不能是无保留通过")
+
+
+# 首屏判断卡按阶段说话：标签、可进入、需修改、不建议。与 html-report-stage-profiles.md 一致。
+STAGE_DECISIONS = {
+    "chapter_review": ("合并判断", "可进入合并", "需修改后合并", "不建议合并"),
+    "draft_review": ("定稿判断", "可进入定稿", "需补齐后再定稿", "不建议进入定稿"),
+    "final_content_review": ("签章判断", "可进入签章", "需修正后签章", "不建议签章"),
+    "sealed_final_review": ("提交判断", "建议提交", "需整改后提交", "不建议提交"),
+    "spot": ("复核判断", "本范围可关闭", "需修改后复验", "本范围不通过"),
+}
+LIMITED_STATES = {"受限", "受限未执行", "未执行"}
+
+
+def decision_level(verdict: str, counts: dict[str, int], limited: int, accepted: int) -> str:
+    """首屏判断的级别。以总论结论为底，问题数量和受限项只能收紧，不能放宽。
+
+    “有条件通过”的条件就是用户已接受的风险、没有别的未关闭事项时，按可进入写，另注明风险已接受。
+    """
+    if verdict == "negative" or counts["P0"]:
+        return "negative"
+    if counts["P1"] or limited:
+        return "conditional"
+    if verdict == "conditional" and not accepted:
+        return "conditional"
+    return "pass"
+
+
+def stage_decision(stage: str, verdict: str, counts: dict[str, int], limited: int, accepted: int) -> tuple[str, str, str]:
+    """返回（判断标签，判断结论，说明）。渲染和校验共用这一份。"""
+    label, positive, conditional, negative = STAGE_DECISIONS[stage]
+    level = decision_level(verdict, counts, limited, accepted)
+    if level == "negative":
+        return label, negative, "P0未清零，先完成阻断整改" if counts["P0"] else "原因见总论，处理后再复查"
+    if level == "conditional":
+        if counts["P1"]:
+            return label, conditional, "关闭P1并完成窄复查"
+        if limited:
+            return label, conditional, f"{limited}项受限未执行，补齐核验后再判断"
+        return label, conditional, "条件见总论，满足后再复查"
+    if accepted:
+        return label, f"{positive}，风险已接受", f"{accepted}项风险由用户接受，仍需落实"
+    if counts["P2"]:
+        return label, positive, f"{counts['P2']}项P2建议处理"
+    return label, positive, "按当前检查范围未发现阻断"
+
+
+def markdown_digest(md: str) -> str:
+    """源 Markdown 的指纹。按读入后的文字算，换行符写法不同不影响。"""
+    return hashlib.sha256(md.encode("utf-8")).hexdigest()
+
+
+def validate_html_decision(md: str, html: str, errors: list[str]) -> None:
+    """首屏判断卡必须和总论、问题清单得出同一个结论。"""
+    card = re.search(
+        r'(?s)<div class="decision-card[^"]*">\s*<span>([^<]*)</span>\s*<strong>([^<]*)</strong>', html
+    )
+    verdict = parse_verdict(conclusion_lead(md))
+    if verdict is None:
+        return  # validate_verdict 已报错
+    if not card:
+        add_error(errors, "HTML 首屏缺少判断卡")
+        return
+    label, shown = (unescape(part).strip() for part in card.groups())
+    stage = next((key for key, words in STAGE_DECISIONS.items() if words[0] == label), None)
+    if stage is None:
+        add_error(errors, f"HTML 首屏判断卡标签不认识：{label}")
+        return
+    levels = issue_ids_by_level(current_issue_section(md))
+    limited = sum(record.get("状态", "") in LIMITED_STATES for record in markdown_detail_records(md))
+    expected = stage_decision(
+        stage, verdict, {key: len(value) for key, value in levels.items()}, limited, len(markdown_accepted_records(md))
+    )[1]
+    if shown != expected:
+        add_error(errors, f"HTML 首屏判断和总论矛盾：首屏写“{shown}”，按总论和问题清单应为“{expected}”")
+
+
+def validate_html_issues(md: str, html: str, errors: list[str]) -> None:
+    """问题卡里给用户看的每一项都要和 Markdown 一致。"""
+    cards = {}
+    for body in re.findall(r"(?s)<article\b[^>]*>(.*?)</article>", html):
+        text = html_to_text(body)
+        match = ISSUE_ID_RE.search(text)
+        if match:
+            cards.setdefault(match.group(0), text)
+    for record in markdown_issue_records(md):
+        issue_id = record.get("编号", "")
+        if issue_id not in cards:
+            continue  # 缺编号另有报错
+        for field in ("位置", "依据", "问题", "风险", "建议"):
+            value = re.sub(r"\s+", " ", record.get(field, "")).strip()
+            if value and value not in cards[issue_id]:
+                add_error(errors, f"HTML 问题 {issue_id} 的“{field}”和 Markdown 不一致；用 render_html_report.py 重新生成")
 
 
 def issue_ids(text: str) -> set[str]:
@@ -648,10 +743,11 @@ def validate_html(md: str, html: str) -> tuple[list[str], list[str]]:
     for record in html_detail_records(html):
         validate_detail_record(record, "HTML", errors, warnings)
 
-    for record in markdown_issue_records(md):
-        basis = record.get("依据", "")
-        if basis and basis not in html_text:
-            add_error(errors, f"HTML 缺少问题 {record.get('编号', '')} 的依据")
+    validate_html_issues(md, html, errors)
+    validate_html_decision(md, html, errors)
+    source = re.search(r'<meta name="source-markdown-sha256" content="([^"]*)">', html)
+    if not source or source.group(1) != markdown_digest(md):
+        add_error(errors, "HTML 不是由当前 Markdown 生成的（指纹不符）；用 render_html_report.py 重新生成")
 
     return errors, warnings
 
@@ -788,6 +884,11 @@ def run_validation(args: argparse.Namespace) -> int:
             else:
                 errors.append(f"正式报告缺 HTML 用户版：整本检查和差异复验必须运行 render_html_report.py --md {args.md} --html {sibling} --stage <阶段>，"
                               "再用 --html 校验；用户读 HTML，Markdown 只是内容源")
+        try:
+            ensure_safe_outputs([args.json_out], [args.md, html_path, args.document, args.pdf])
+        except ValueError as exc:
+            print(f"ERROR: {exc}")
+            return 2
         if html_path:
             html_errors, html_warnings = validate_html(md, read_text(html_path))
             errors.extend(html_errors)

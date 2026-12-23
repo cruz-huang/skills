@@ -14,6 +14,9 @@ from pathlib import Path
 from typing import Iterable
 from xml.etree import ElementTree as ET
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from output_guard import ensure_safe_outputs  # noqa: E402
+
 
 SCHEMA_VERSION = "1.0"
 ORG_RE = re.compile(r"(?:有限公司|有限责任公司|集团|投标人|供应商|协同单位)")
@@ -317,6 +320,10 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser.add_argument("--expected-bidder", required=True, help="Expected bidder name")
     parser.add_argument("--json-out", help="Optional JSON output path")
     args = parser.parse_args(argv)
+    try:
+        ensure_safe_outputs([args.json_out], [args.file])
+    except ValueError as exc:
+        parser.error(str(exc))
     payload, code = inspect(Path(args.file), args.expected_project, args.expected_bidder)
     emit(payload, args.json_out)
     return code

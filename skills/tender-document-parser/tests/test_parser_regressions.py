@@ -51,6 +51,57 @@ class ParserRegressionTests(unittest.TestCase):
             "document_structure", PARSER.classify_table({"header_text": long_text, "normalized_text": long_text})
         )
 
+    def test_money_units(self) -> None:
+        for raw, expected in {
+            "1.2亿元": 120_000_000,
+            "人民币 1.2 亿元（含税）": 120_000_000,
+            "1亿2000万元": 120_000_000,
+            "800万元": 8_000_000,
+            "3千万元": 30_000_000,
+            "1,200,000.50元": 1_200_000.5,
+            "1，200，000元整": 1_200_000,
+            "￥80万": 800_000,
+            "¥1,000,000.00": 1_000_000,
+            "120（万元）": 1_200_000,
+            "人民币壹佰万元整（¥1,000,000.00元）": 1_000_000,
+            "（大写）壹佰万元整（小写：1000000元）": 1_000_000,
+        }.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(expected, PARSER.parse_money(raw))
+        self.assertEqual(1_200_000, PARSER.parse_money("120", "万"))
+
+    def test_uncertain_money_is_never_guessed(self) -> None:
+        for raw in ("1200", "100-200万元", "100万元-200万元", "100万美元", "50元/台", "1,2000元", "1亿2000", "壹佰万元整", "投标总价的2%"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(PARSER.parse_money(raw))
+
+    def test_budget_in_project_info(self) -> None:
+        self.assertEqual(120_000_000, PARSER.extract_project_info("最高投标限价：1.2亿元。")["budget"])
+        self.assertEqual(5_000_000, PARSER.extract_project_info("最高限价（万元）：500")["budget"])
+        info = PARSER.extract_project_info("最高投标限价：1200\n投标保证金：详见第3章")
+        self.assertNotIn("budget", info)
+        self.assertIn("1200", info["budget_text"])
+        self.assertNotIn("bid_bond_text", info)
+
+    def test_uncertain_budget_reaches_the_review_queue(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "招标.md"
+            source.write_text("项目名称：示例项目\n\n最高投标限价：1200\n", encoding="utf-8")
+            result = PARSER.parse_tender(source)[0]
+        self.assertTrue(any("1200" in str(item) and "最高限价" in str(item) for item in result["manual_review_queue"]))
+
+    def test_output_never_overwrites_the_tender(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "parse_report.md"
+            source.write_text("招标文件原文", encoding="utf-8")
+            completed = subprocess.run(
+                [sys.executable, "-B", str(SCRIPT), str(source), "--out-dir", tmp],
+                capture_output=True, text=True, encoding="utf-8", check=False,
+            )
+            self.assertEqual(2, completed.returncode)
+            self.assertEqual("招标文件原文", source.read_text(encoding="utf-8"))
+            self.assertEqual([source], list(Path(tmp).iterdir()))
+
     def test_project_info_stops_at_sentence_end(self) -> None:
         info = PARSER.extract_project_info("投标截止时间：2026 年 3 月 20 日 9 时 30 分。逾期不予受理。\n最高投标限价：人民币 800000 元（含税）。")
         self.assertEqual("2026 年 3 月 20 日 9 时 30 分", info["deadline"])
@@ -387,6 +438,25 @@ class PdfExtractionTests(unittest.TestCase):
         self.assertNotIn("UNIQUECELLALPHA", paragraph_text)
         self.assertEqual(1, extracted["extract_stats"]["page_count"])
         self.assertEqual([], extracted["extract_stats"]["low_text_pages"])
+
+    def test_text_beside_a_table_is_kept(self) -> None:
+        from reportlab.pdfgen import canvas
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "side.pdf"
+            page = canvas.Canvas(str(path), pagesize=(600, 400))
+            page.drawString(50, 370, "ABOVE")
+            page.grid([50, 150, 250], [200, 250, 300])
+            page.drawString(60, 270, "CELLONE")
+            page.drawString(160, 220, "CELLTWO")
+            page.drawString(330, 250, "SIDETEXT")
+            page.drawString(50, 100, "BELOW")
+            page.save()
+            blocks = PARSER.extract_pdf_blocks(path)["blocks"]
+        self.assertEqual(["paragraph", "table", "paragraph", "paragraph"], [block["type"] for block in blocks])
+        whole = "\n".join(block["text"] for block in blocks)
+        for word in ("ABOVE", "CELLONE", "CELLTWO", "SIDETEXT", "BELOW"):
+            self.assertEqual(1, whole.count(word), word)
 
     def test_pdf_gate_never_plain_pass_and_flags_scanned_pages(self) -> None:
         security = PARSER.detect_prompt_injection([])

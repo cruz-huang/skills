@@ -14,7 +14,7 @@ from PIL import Image
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "pdf_to_images.py"
 sys.path.insert(0, str(SCRIPT.parent))
 
-from pdf_to_images import convert, seal_layers
+from pdf_to_images import check_collisions, convert, output_paths, seal_layers
 
 
 def rect(*values):
@@ -93,6 +93,24 @@ class ConvertTest(unittest.TestCase):
         result = subprocess.run([sys.executable, str(SCRIPT), str(self.pdf), "--out-dir", str(self.root / "out"), "--dpi", "72"], capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("并排核对", result.stdout)
+
+    def test_same_name_pdfs_are_refused_before_writing(self):
+        first, second = self.root / "上一版" / "附件.pdf", self.root / "当前版" / "附件.pdf"
+        for path in (first, second):
+            path.parent.mkdir()
+            make_pdf(path)
+        out = self.root / "out"
+        result = subprocess.run([sys.executable, str(SCRIPT), str(first), str(second), "--out-dir", str(out)], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("分开转", result.stdout)
+        self.assertFalse(out.exists())
+
+    def test_page_suffix_can_also_collide(self):
+        make_pdf(self.root / "附件.pdf", pages=2)
+        make_pdf(self.root / "附件_01.pdf")
+        plans = [(p, output_paths(p, self.root)) for p in (self.root / "附件.pdf", self.root / "附件_01.pdf")]
+        with self.assertRaises(ValueError):
+            check_collisions(plans)
 
     def test_cli_missing_file(self):
         result = subprocess.run([sys.executable, str(SCRIPT), str(self.root / "无.pdf"), "--out-dir", str(self.root)], capture_output=True, text=True, encoding="utf-8")
