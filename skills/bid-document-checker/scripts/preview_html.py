@@ -39,7 +39,8 @@ def find_cloudflared() -> str:
         if candidate and Path(candidate).exists():
             return str(candidate)
     raise SystemExit(
-        "ERROR: cloudflared not found. Install it first, for example: brew install cloudflared"
+        "ERROR: cloudflared not found. Install it first (macOS: brew install cloudflared; "
+        "other systems: see the Cloudflare Tunnel download page)"
     )
 
 
@@ -50,6 +51,12 @@ def pick_port() -> int:
 
 
 def kill_process_group(pid: int) -> None:
+    if not hasattr(os, "killpg"):  # Windows 没有进程组信号
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        return
     try:
         os.killpg(pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -208,4 +215,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Windows 管道默认不是 UTF-8，中文和 ★ 会乱码或报错。
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8")
     sys.exit(main())

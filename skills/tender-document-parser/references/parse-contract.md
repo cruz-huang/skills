@@ -1,7 +1,7 @@
 # 招标解析产物契约
 
-版本：v1.1
-适用解析器：tender-document-parser v2.3.2+
+版本：v1.3
+适用解析器：tender-document-parser v2.5.0+
 
 本文件定义解析产物的最低结构要求。下游 Agent 不应只看文件名或生成时间，而应以 `parse_manifest.json`、source hash、quality gate、artifact gates 和本契约字段为准。
 
@@ -92,6 +92,7 @@
 要求：
 
 - 废标、否决、资格不满足、报价红线、固定格式破坏、签章缺失、递交密封错误必须优先进入红线清单。
+- 带 ★ 的条款无论 `category` 是什么，都必须进入红线清单，`fatal_type=★实质性条款`；表格里同一行的条款只列一条。
 - 红线条目不能只给摘要，必须能回查原文。
 
 ## scoring_matrix.json
@@ -103,6 +104,7 @@
 - `score_group`
 - `item_name`
 - `max_score`
+- `score_source`：分值来源，`score_column`（分值列）、`numeric_cell`（纯数字单元格）、`item_name`（评分项名称里的括号分值）、`text_pattern`（评分文字）或 `none`
 - `criteria`
 - `proof_materials`
 - `source_refs`
@@ -110,6 +112,9 @@
 要求：
 
 - 总分能明确计算时应提供 `total_score`；兼容旧字段 `known_total_score`，但新产物应优先读取 `total_score`。
+- 根对象提供 `total_score_check`（`expected=100`、`actual`、`status=match|mismatch|not_applicable`）。`status=mismatch` 时必须进入 `manual_review_queue`，`quality_gate.status` 必须为 `blocked`。
+- 序号列不得当作分值；`score_source` 不是 `score_column` 的分值可信度较低，核对时优先看。
+- 分组标题行（如“商务部分（30分）”）记入 `group_rows`，不计入 `items` 和 `total_score`。
 - 分值缺失、评分表无法分类、证明材料字段为空时，必须进入 `manual_review_queue.md` 或 artifact gate warning。
 
 ## material_checklist.json / MD / Excel
@@ -141,7 +146,8 @@
 
 要求：
 
-- 不得只靠硬编码材料名；应结合“提供/提交/出具/附/证明/截图/扫描件/证书/合同/授权/售后”等规则抽取。
+- `material_name` 和 `requirement` 只能取自招标原文：不得按关键词补出原文没写的资料，不得把要求改写成套话（期限、份数、关键页范围以原文为准）。
+- 应结合“提供/提交/出具/附/具有/取得”与“证明/截图/扫描件/证书/合同/授权/售后”等规则抽取。
 - 资料名称过泛时标记 `review_status=needs_manual_review`。
 - 资料是否真实存在、是否过期、是否盖章，由资料匹配和人工核验完成；解析器只抽取招标要求。
 
@@ -165,9 +171,19 @@
 - `table_template`：招标提供表格模板。
 - `signature_block`：签字、盖章、日期、身份信息等签章块。
 
+模板条目（`kind=paragraph`，以模板标题行为起点）另有：
+
+- `body[]`：标题到下一个模板标题之间的逐块摘录。段落为 `{block_id, type=paragraph, text, layout?}`，`text` 是保真文本，`____` 表示原文的下划线填空；`layout` 可含 `blank_before`（前面的空段数）、`alignment`、缩进和制表符数。表格为 `{block_id, type=table, rows}`。
+- `body_block_ids`、`body_truncated`。
+- 模板内的表格同时单列为 `kind=table` 条目，用 `parent_fixed_format_id` 指回所属模板。
+
+根对象另有 `format_section_detected`、`format_section_start_order`、`format_section_end_order`、`warnings`。
+
 要求：
 
-- 目录页同名条目不能当正文模板。
+- 目录页同名条目、正文里对章名的引用都不能当章节起点或模板标题。
+- 格式章节之后的下一章（如合同条款）不在摘录范围内。
+- `format_section_detected=false` 时摘录范围是推定的，`fixed_formats_gate` 必须为 `needs_manual_review`。
 - `格式自拟` 不得误判为必须照抄的固定模板。
 - 表格模板必须保留行列、字段顺序、签章日期位置和版式线索。
 
@@ -205,6 +221,8 @@
 - 服务期/建设周期、交货期、安装调试节点、稳定试运行、验收、付款、质保起算必须拆开记录。
 - 出现“5 天交付/交货”和“1 个月建设周期”时，必须在 `warnings` 中提醒后续响应矩阵拆口径。
 - 稳定试运行不得被误写为建设周期或交货期。
+- `value` 写时长或日期；付款条目没有时长时写付款比例（如 `30%、70%`），违约金和赔偿比例不算付款条目。
+- “到货后”“验收合格之日起”这类起算点写进 `trigger`，不据此决定 `timeline_type`。
 
 ## 校验建议
 

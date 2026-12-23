@@ -1,0 +1,12 @@
+name: 功能建议
+description: 你在招投标里遇到的麻烦，希望它帮忙做什么
+body:
+  - type: textarea
+    id: scene
+    attributes:
+      label: 什么场景，现在怎么做，哪里费劲
+      description: 请不要写真实的单位、项目和价格
+    validations: {required: true}
+  - type: textarea
+    id: want
+    attributes: {label: 希望得到什么结果}

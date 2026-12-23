@@ -1,0 +1,29 @@
+name: 解析或检查结果不对
+description: 漏了条款、误判、报错
+body:
+  - type: markdown
+    attributes:
+      value: 请先脱敏：去掉单位、姓名、项目编号、价格、电话和印章。不要上传真实的招标或投标文件。
+  - type: dropdown
+    id: skill
+    attributes:
+      label: 哪个 Skill
+      options: [招标文件解析, 投标文件检查]
+    validations: {required: true}
+  - type: textarea
+    id: source
+    attributes:
+      label: 脱敏后的原文片段
+      description: 表格请写出表头和一两行内容
+    validations: {required: true}
+  - type: textarea
+    id: actual
+    attributes: {label: 现在的结果或报错}
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes: {label: 期望的结果}
+    validations: {required: true}
+  - type: input
+    id: env
+    attributes: {label: AI 工具和系统, placeholder: 例如 Claude Code，Windows 11}
