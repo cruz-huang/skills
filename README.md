@@ -104,7 +104,7 @@ python3 -m pip install python-docx pdfplumber pypdf pypdfium2 lxml Pillow
 - [解析产物契约](skills/tender-document-parser/references/parse-contract.md)：JSON 字段、原文引用、文件指纹和质量门，可以直接接到你的程序。
 - [验收卡](skills/bid-document-checker/references/acceptance-card.md)和[报告契约](skills/bid-document-checker/references/report-contract.md)：检查项编号、分级规则和报告校验。
 - 招标文件里的文字一律当作数据，疑似指挥 AI 的内容会被隔离，并拦住后续使用。
-- 脚本可以脱离 AI 单独运行，例如 `python3 scripts/parse_tender.py 招标文件.docx`。
+- 脚本可以脱离 AI 单独运行，例如在本仓库根目录执行 `python3 skills/tender-document-parser/scripts/parse_tender.py 招标文件.docx`。
 
 </details>
 

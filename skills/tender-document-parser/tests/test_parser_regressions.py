@@ -69,6 +69,11 @@ class ParserRegressionTests(unittest.TestCase):
             "1000000元（大写：壹佰万元整）": 1_000_000,
             "壹佰贰拾万零伍佰元整": 1_200_500,
             "一亿二千万元": 120_000_000,
+            "一亿零十万元": 100_100_000,
+            "一万零十五元": 10_015,
+            "壹佰万零拾伍元整": 1_000_015,
+            "壹佰贰拾叁元肆角伍分": 123.45,
+            "100万元（含13%增值税），超过限价的投标无效": 1_000_000,
             "1,234.56元，含税": 1234.56,
             "1,234.56万元，含税": 12_345_600,
             "500（单位：万元）": 5_000_000,
@@ -81,28 +86,58 @@ class ParserRegressionTests(unittest.TestCase):
     def test_uncertain_money_is_never_guessed(self) -> None:
         for raw in ("1200", "100-200万元", "100万元-200万元", "100万美元", "50元/台", "1,2000元", "1亿2000", "投标总价的2%",
                     "1200（美元）", "1200（元/台）", "100万元（美元）", "100万元（每台）", "100万元、200万元", "1.200.50元", "100余万元",
-                    "壹佰万元整（¥100,000.00）", "100000元（大写：壹佰万元整）", "一二万元", "1 200 000元"):
+                    "壹佰万元整（¥100,000.00）", "100000元（大写：壹佰万元整）", "一二万元", "1 200 000元",
+                    "1000000元（大写：十万元整）", "100万元（元/台）", "100万元（人民币/年）", "壹佰万元整（¥1,000,000.00/年）",
+                    "壹佰万元整（小写：100万元-200万元）", "壹佰万元、贰佰万元", "壹佰万元，贰佰万元", "人民币    元整", "百万元", "千万元",
+                    "一万五元", "100万元，每台不超过5万元", "100万元，其中第一包40万元"):
             with self.subTest(raw=raw):
                 self.assertIsNone(PARSER.parse_money(raw))
 
     def test_budget_in_project_info(self) -> None:
-        self.assertEqual(120_000_000, PARSER.extract_project_info("最高投标限价：1.2亿元。")["budget"])
-        self.assertEqual(5_000_000, PARSER.extract_project_info("最高限价（万元）：500")["budget"])
-        self.assertEqual(12_345_600, PARSER.extract_project_info("最高投标限价（万元）：1,234.56，含税")["budget"])
-        self.assertEqual(5_000_000, PARSER.extract_project_info("最高限价（单位：人民币万元，含税）：500")["budget"])
-        self.assertEqual(800_000, PARSER.extract_project_info("最高投标限价：\n人民币800000元")["budget"])
+        self.assertEqual(120_000_000, PARSER.extract_project_info("最高投标限价：1.2亿元。")["price_limit"])
+        self.assertEqual(5_000_000, PARSER.extract_project_info("最高限价（万元）：500")["price_limit"])
+        self.assertEqual(12_345_600, PARSER.extract_project_info("最高投标限价（万元）：1,234.56，含税")["price_limit"])
+        self.assertEqual(5_000_000, PARSER.extract_project_info("最高限价（单位：人民币万元，含税）：500")["price_limit"])
+        self.assertEqual(800_000, PARSER.extract_project_info("最高投标限价：\n人民币800000元")["price_limit"])
         for note in ("美元", "元/台", "万元/年", "%", "单价，元"):
             with self.subTest(note=note):
                 info = PARSER.extract_project_info(f"最高投标限价（{note}）：1200")
-                self.assertNotIn("budget", info)
-                self.assertIn("1200", info["budget_text"])
-        self.assertIn("1200", PARSER.extract_project_info("最高投标限价：\n1200")["budget_text"])
+                self.assertNotIn("price_limit", info)
+                self.assertIn("1200", info["price_limit_text"])
+        self.assertIn("1200", PARSER.extract_project_info("最高投标限价：\n1200")["price_limit_text"])
         clause = PARSER.extract_project_info("投标保证金：\n1. 投标人应在截止前提交。\n投标保证金（万元）：\n1、见公告")
         self.assertFalse([key for key in clause if key.startswith("bid_bond")])
+        self.assertEqual(120_000_000, PARSER.extract_project_info("最高投标限价：\n一亿二千万元")["price_limit"])
         info = PARSER.extract_project_info("最高投标限价：1200\n投标保证金：详见第3章")
-        self.assertNotIn("budget", info)
-        self.assertIn("1200", info["budget_text"])
+        self.assertNotIn("price_limit", info)
+        self.assertIn("1200", info["price_limit_text"])
         self.assertNotIn("bid_bond_text", info)
+
+    def test_chinese_amounts_round_trip(self) -> None:
+        capital = str.maketrans("零一二三四五六七八九十百千", "零壹贰叁肆伍陆柒捌玖拾佰仟")
+        numbers = [*range(1, 12_000, 7), *(10**k + d for k in range(2, 12) for d in (0, 1, 10, 15, 100, 1010, 10_000, 100_000))]
+        for number in numbers:
+            words = PARSER.integer_words(number)
+            self.assertEqual(number, PARSER.parse_money(words + "元整"), words)
+            self.assertEqual(number, PARSER.parse_money(words.translate(capital) + "元整"), words)
+
+    def test_budget_and_price_limit_are_separate(self) -> None:
+        info = PARSER.extract_project_info("预算金额：1000万元。\n最高投标限价：950万元。")
+        self.assertEqual((10_000_000, 9_500_000), (info["budget"], info["price_limit"]))
+
+    def test_conflicting_or_partly_unclear_amounts_go_to_review(self) -> None:
+        for text in (
+            "包1最高投标限价：500万元。\n包2最高投标限价：300万元。",
+            "最高投标限价：500万元。\n最高投标限价：3000元/台。",
+            "单价最高限价：500元。",
+        ):
+            with self.subTest(text=text):
+                info = PARSER.extract_project_info(text)
+                self.assertNotIn("price_limit", info)
+                self.assertIn("500", info["price_limit_text"])
+        same = PARSER.extract_project_info("最高投标限价：500万元。\n最高限价（元）：5,000,000.00\n最高投标限价：人民币    元整")
+        self.assertEqual(5_000_000, same["price_limit"])
+        self.assertNotIn("price_limit", PARSER.extract_project_info("最高投标限价：人民币    元整"))
 
     def test_uncertain_budget_reaches_the_review_queue(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -126,7 +161,7 @@ class ParserRegressionTests(unittest.TestCase):
     def test_project_info_stops_at_sentence_end(self) -> None:
         info = PARSER.extract_project_info("投标截止时间：2026 年 3 月 20 日 9 时 30 分。逾期不予受理。\n最高投标限价：人民币 800000 元（含税）。")
         self.assertEqual("2026 年 3 月 20 日 9 时 30 分", info["deadline"])
-        self.assertEqual(800000.0, info["budget"])
+        self.assertEqual(800000.0, info["price_limit"])
 
     def test_technical_units_are_not_scoring(self) -> None:
         examples = (

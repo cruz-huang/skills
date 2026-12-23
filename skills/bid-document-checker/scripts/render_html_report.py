@@ -201,6 +201,9 @@ def render_issue_section(level: str, rows: list[dict[str, str]]) -> str:
     title, tag, suffix = labels[level]
     cards: list[str] = []
     for row in rows:
+        closing = ""
+        if row.get("关闭条件"):
+            closing = f'\n            <p><span class="field-label loc">改好标准</span>{esc(row["关闭条件"])}</p>'
         css = "issue-card p0" if level == "P0" else ("fix-card" if level == "P1" else "issue-card p2")
         cards.append(
             f'''          <article class="{css}">
@@ -208,7 +211,7 @@ def render_issue_section(level: str, rows: list[dict[str, str]]) -> str:
             <p><span class="field-label loc">位置</span>{esc(row["位置"])}；检查ID：{esc(row["检查ID"])}</p>
             <p><span class="field-label loc">依据</span>{esc(row["依据"])}</p>
             <p><span class="field-label problem">问题</span>{esc(row["问题"])} 风险：{esc(row["风险"])}</p>
-            <p class="copy-text"><span class="field-label suggest">建议</span>{esc(row["建议"])}</p>
+            <p class="copy-text"><span class="field-label suggest">建议</span>{esc(row["建议"])}</p>{closing}
           </article>'''
         )
     wrapper_start = '        <div class="fix-list">\n' if level in {"P0", "P1"} else ""
@@ -302,7 +305,12 @@ def status_summary(rows: list[dict[str, str]]) -> tuple[str, str]:
     accepted = sum(row["状态"] == "已接受" for row in rows)
     if accepted:
         parts.append(f"{accepted}项已接受")
+    limited = sum(row["状态"] in validate_report.LIMITED_STATES for row in rows)
+    if limited:
+        parts.append(f"{limited}项受限未执行")
     if not parts:
+        if all(row["状态"] == "不适用" for row in rows):
+            return "", "不适用"
         return "green", "通过"
     css = "red" if counts["P0"] else ("orange" if counts["P1"] else "yellow")
     return css, " / ".join(parts)
@@ -329,7 +337,7 @@ def replace_group(output: str, group: str, rows: list[dict[str, str]]) -> str:
     css, label = status_summary(rows)
     block, count = re.subn(
         r'<span class="tag">\{\{本组状态摘要\}\}</span>',
-        f'<span class="tag {css}">{label}</span>',
+        f'<span class="{("tag " + css).strip()}">{label}</span>',
         block,
         count=1,
     )

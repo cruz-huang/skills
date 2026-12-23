@@ -246,7 +246,7 @@ def validate_html_issues(md: str, html: str, errors: list[str]) -> None:
         issue_id = record.get("编号", "")
         if issue_id not in cards:
             continue  # 缺编号另有报错
-        for field in ("位置", "依据", "问题", "风险", "建议"):
+        for field in ("位置", "依据", "问题", "风险", "建议", "关闭条件"):
             value = re.sub(r"\s+", " ", record.get(field, "")).strip()
             if value and value not in cards[issue_id]:
                 add_error(errors, f"HTML 问题 {issue_id} 的“{field}”和 Markdown 不一致；用 render_html_report.py 重新生成")
@@ -500,6 +500,10 @@ def validate_detail_record(
         add_error(errors, f"{surface} {check_id} 检查范围混入了证据或建议")
 
     row_issue_ids = issue_ids(row)
+    level = record.get("状态", "")
+    if level in ISSUE_LEVELS and not any(issue_id.startswith(f"{level}-") for issue_id in row_issue_ids):
+        # 否则明细里有 P0，首屏却按“当前问题”统计成没有问题。
+        add_error(errors, f"{surface} {check_id} 状态是 {level}，必须关联同级问题编号（如 {level}-01），并写进“当前问题”")
     if row_issue_ids and "关联 P" not in result:
         add_error(errors, f"{surface} {check_id} 问题项必须在结果与证据中写“关联 Pxx-xx”")
     if row_issue_ids:
@@ -813,10 +817,11 @@ def report_payload(args: argparse.Namespace, md: str) -> tuple[dict[str, object]
         status = allowed.get(record.get("状态", ""))
         if not status:
             errors.append(f"{check_id}: unknown check status")
-        if not record.get("检查范围", "").strip() or not record.get("结果与证据", "").strip():
+        scope_text = record.get("检查范围", record.get("检查动作", "")).strip()  # TENDER 表的列名是“检查动作”
+        if not scope_text or not record.get("结果与证据", "").strip():
             errors.append(f"{check_id}: missing scope or evidence/reason")
         checks.append({"check_id": check_id, "status": status or "NOT_EXECUTED",
-                       "scope": record.get("检查范围", ""), "evidence": record.get("结果与证据", "")})
+                       "scope": scope_text, "evidence": record.get("结果与证据", "")})
     if is_full_stage(args.stage):
         missing = set(built_in_check_ids()) - seen
         if missing:

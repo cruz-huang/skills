@@ -78,6 +78,8 @@ def convert(path: Path, out_dir: Path, dpi: int = 200, pages: list[int] | None =
                 invisible.append(number)
         image.save(target)
         outputs.append(str(target))
+    with_forms.close()
+    bare.close()
     return {"source": str(path), "pages": total, "images": outputs,
             "seal_pages": {str(k): v for k, v in layers.items() if k in targets},
             "seal_not_visible": invisible}

@@ -64,6 +64,19 @@ class EditorialReportTests(unittest.TestCase):
         self.assertEqual(payload['status'], 'INCOMPLETE')
         self.assertEqual(len(payload['not_executed_checks']), 1)
 
+    def test_problem_row_must_be_listed_as_a_current_issue(self):
+        text = self.report('P0', evidence='第一章；缺营业执照复印件', verdict='结论：通过，建议提交。')
+        self.assertTrue(any('必须关联同级问题编号' in e for e in v.validate_markdown(text, 'chapter')[0]))
+
+    def test_tender_rows_use_their_own_scope_column(self):
+        text = self.report() + (
+            '## TENDER-xx 项目特殊要求\n| 状态 | 检查ID | 检查项 | 招标或项目依据 | 检查动作 | 结果与证据 |\n'
+            '| --- | --- | --- | --- | --- | --- |\n| 通过 | TENDER-01 | 样品 | 招标第三章 | 核对样品清单 | 第二章；清单齐全 |\n')
+        self.md.write_text(text, encoding='utf-8')
+        payload, errors = v.report_payload(self.args, text)
+        self.assertEqual(errors, [])
+        self.assertIn('核对样品清单', [c['scope'] for c in payload['checks']])
+
     def test_sha_staleness_and_missing_input(self):
         text = self.report()
         self.doc.write_bytes(b'edited after review')

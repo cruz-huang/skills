@@ -133,8 +133,11 @@ def publish(args: argparse.Namespace) -> int:
     shutil.copy2(html_path, copied_html)
 
     port = int(args.port) if args.port else pick_port()
-    server_log = preview_dir / "http-server.log"
-    tunnel_log = preview_dir / "cloudflared.log"
+    # 日志放在公开目录之外，知道网址的人看不到。
+    log_dir = tmp_root / f"{preview_dir.name}-logs"
+    log_dir.mkdir()
+    server_log = log_dir / "http-server.log"
+    tunnel_log = log_dir / "cloudflared.log"
 
     server_log_handle = server_log.open("w", encoding="utf-8")
     server = subprocess.Popen(

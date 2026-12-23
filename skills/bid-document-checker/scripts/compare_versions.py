@@ -124,7 +124,9 @@ def body_lines(page: str, repeated: set[str]) -> list[str]:
 
 
 def repeated_lines(pages: list[str]) -> set[str]:
-    """页眉页脚：超过一半页面都出现的行。"""
+    """页眉页脚：超过一半页面都出现的行。只有一页时看不出哪些是页眉页脚，全部当正文。"""
+    if len(pages) < 2:
+        return set()
     counts = Counter(key for page in pages for key in set(body_lines(page, set())))
     return {key for key, count in counts.items() if count > len(pages) / 2}
 
@@ -319,6 +321,9 @@ def main() -> int:
         result["pdf"].update(old=file_ref(args.old_pdf), new=file_ref(args.new_pdf))
         diff += lines
     text = json.dumps(result, ensure_ascii=False, indent=2)
+    for path in (args.json_out, args.diff_out):
+        if path:
+            path.parent.mkdir(parents=True, exist_ok=True)
     if args.json_out:
         args.json_out.write_text(text + "\n", encoding="utf-8")
     if args.diff_out:

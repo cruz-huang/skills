@@ -105,6 +105,10 @@ class PageCompareTest(unittest.TestCase):
         new = ["项目甲\n第一句。第二句改。", "项目甲\n第三句。"]
         self.assertEqual(compare.changed_lines(compare.sentences(old), compare.sentences(new)), ["-第二句。", "+第二句改。"])
 
+    def test_single_page_text_is_not_mistaken_for_header(self):
+        old, new = ["投标总价：1000000元\n投标人：示例"], ["投标总价：1800000元\n投标人：示例"]
+        self.assertEqual(compare.affected_pages(compare.page_keys(old), compare.page_keys(new)), [1])
+
     def test_footer_gaps(self):
         self.assertEqual(compare.footer_gaps(["封面", "第 2 页", "没有页码", "第 4 页"]), [3])
 

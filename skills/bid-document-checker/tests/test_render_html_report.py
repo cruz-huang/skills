@@ -147,6 +147,17 @@ class RenderHtmlReportTests(unittest.TestCase):
                     render(source, output_path, "sealed_final_review")
                     self.assertIn(f"<strong>{decision}</strong>", output_path.read_text(encoding="utf-8"))
 
+    def test_unverified_group_is_not_shown_as_passed(self) -> None:
+        sys.path.insert(0, str(RENDERER.parent))
+        import render_html_report
+
+        def summary(*states: str) -> tuple[str, str]:
+            return render_html_report.status_summary([{"状态": state} for state in states])
+
+        self.assertEqual(("yellow", "2项受限未执行"), summary("受限未执行", "受限", "通过"))
+        self.assertEqual(("", "不适用"), summary("不适用", "不适用"))
+        self.assertEqual(("green", "通过"), summary("通过", "不适用"))
+
     def test_strict_check_rejects_stale_or_edited_html(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             source, output_path = Path(directory) / "r.md", Path(directory) / "r.html"
