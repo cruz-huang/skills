@@ -1,12 +1,17 @@
 name: 功能建议
 description: 你在招投标里遇到的麻烦，希望它帮忙做什么
 body:
+  - type: markdown
+    attributes:
+      value: "**这里提交的内容所有人都能看到。** 请不要写真实的单位、项目和价格。"
   - type: textarea
     id: scene
     attributes:
-      label: 什么场景，现在怎么做，哪里费劲
-      description: 请不要写真实的单位、项目和价格
+      label: 你遇到了什么麻烦
+      placeholder: 例如：核对商务偏离表时，要逐条翻招标文件，条款分散在好几章，容易漏
     validations: {required: true}
   - type: textarea
     id: want
-    attributes: {label: 希望得到什么结果}
+    attributes:
+      label: 希望得到什么结果
+      placeholder: 例如：按招标条款序号列出还没响应的条目

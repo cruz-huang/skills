@@ -7,7 +7,7 @@
 ## 改代码
 
 ```bash
-python3 -m pip install -r skills/tender-document-parser/requirements.txt -r skills/bid-document-checker/requirements.txt reportlab
+python3 -m pip install -r tools/requirements-dev.txt
 ```
 
 ```bash

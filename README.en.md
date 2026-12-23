@@ -1,6 +1,6 @@
 # Chinese Tender & Bid Skills
 
-**Agent skills that read Chinese tender documents and review bid documents before submission.** For Claude Code, Codex and other tools that support agent skills.
+**Agent skills that read Chinese tender documents and review bid documents before submission.** They check requirements and problems; they do not write the bid. For Claude Code, Codex and other tools that support agent skills.
 
 [简体中文](README.md)
 
@@ -21,6 +21,8 @@ Requires Node.js and Python 3.9+.
 npx skills add cruz-huang/skills --skill tender-document-parser --skill bid-document-checker
 ```
 
+Add `-g` to make them available in every project.
+
 ```bash
 python3 -m pip install python-docx pdfplumber pypdf pypdfium2 lxml Pillow
 ```
@@ -38,6 +40,7 @@ Restart your agent, then try the bundled fictional tender:
 ## Limits
 
 - Always verify against the original tender. The skills do not validate digital signatures or certificates, and do not predict scores.
+- Checking seals and scanned pages needs a model that can read images.
 - Scanned PDFs need OCR first. DOCX gives better results than PDF.
 - The scripts run locally, but whatever your agent reads is sent to your model provider.
 
