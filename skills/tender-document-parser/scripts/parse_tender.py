@@ -749,10 +749,21 @@ MONEY_TAIL_OK_RE = re.compile(r"[,.;:、)\]|\n(。]|人民币|以[内下]|不?�
 MONEY_TAX_RE = re.compile(r"\d+(?:\.\d+)?%\s*(?:的)?(?:增值税|税)|(?:增值)?税率?\s*(?:为|:)?\s*\d+(?:\.\d+)?%")
 # 招标文件分了包或标段，任何一个金额都可能只属于某一包。包号写法太多（包1、包号：1、标段（一）、
 # 第一采购包、包1-1……），不逐个识别：全文出现分包或标段的说法，金额一律请人按包核对。
-MONEY_LOT_NEGATION_RE = re.compile(r"不(?:划)?分(?:标段|标包|包件|采购包|包)|无(?:标段|分包)划分|不分标")
+_LOT_NOUN = r"(?:标段|标包|标项|包组|包件|采购包|合同包|分包|包)"
+MONEY_LOT_NEGATION_RE = re.compile(
+    r"(?:标段|标包|标项|包组|包件|采购包)划分[ \t　]*[:：|]?[ \t　]*(?:本项目)?(?:不划分|不分|无)" + _LOT_NOUN + r"?"
+    r"|是否(?:划)?分(?:标段|标包|标项|包组|包件|采购包)[ \t　]*[:：|]?[ \t　]*否"
+    r"|不(?:划)?分" + _LOT_NOUN + r"|无" + _LOT_NOUN + r"划分|不分标"
+)
 MONEY_LOT_WORDS_RE = re.compile(
-    r"采购包|包件|标包|包号|分标|标段|第[^，。；\s]{1,4}(?:分?包|标段)"
-    r"|(?<![分转])包[ \t　]*[:：]|包[ \t　]*[\dA-Za-zⅠ-Ⅻ一二三四五六七八九十（(\-]"
+    r"采购包|包件|标包|标项|包组|合同包|包号|分标|标段"
+    r"|第[ \t　]*[（(]?[\dA-Za-zⅠ-Ⅻ一二三四五六七八九十\-]{1,6}[）)]?[ \t　]*(?:分?包|标段)"
+    r"|(?:划?分为?|分成|共分)[ \t　]*(?:\d+|[两二三四五六七八九十]+)[ \t　]*个?分?包"
+    r"|分包[ \t　]*(?:[:：][ \t　]*[\dA-Za-zⅠ-Ⅻ一二三四五六七八九十（(第]|编号|名称|预算|最高|限价|控制价)"
+    r"|(?:本|各|单|每)包(?![含括装干])"
+    r"|(?:^|(?<=[\n|\t]))[ \t　]*(?:\d{1,2}|[一二三四五六七八九十])[ \t　]*包(?![含括装干])"
+    r"|(?:\d{1,2}|[一二三四五六七八九十])[ \t　]*包(?=[ \t　]*(?:最高|预算|采购|投标|限价|控制价|保证金))"
+    r"|(?<![分转])包[ \t　]*[:：]|(?<![发据装级具总承外打])包[ \t　]*[\dA-Za-zⅠ-Ⅻ一二三四五六七八九十（(\-]"
     r"|(?<![A-Za-z])(?:[IVX]{1,4}|[A-Za-z]|[Ⅰ-Ⅻ])[ \t　]*包(?![含括装干])"
 )
 MONEY_LABELS = (
@@ -959,6 +970,7 @@ def extract_money_info(text: str) -> dict[str, Any]:
                 info[f"{key}_text"] += "（招标文件分了包或标段，请按包核对金额）"
         elif amounts:
             info[key], info[f"{key}_unit"] = amounts[0], "元"
+            info[f"{key}_source"] = "；".join(list(dict.fromkeys(quotes))[:3])
     return info
 
 
@@ -1823,6 +1835,15 @@ def build_manual_review_queue(
             "请人工打开招标原文确认该类要求是否确实不存在；确认前不得把空结果当作无要求。",
         )
 
+    for check in coverage_report.get("money_scope_checks", []):
+        # confirm 级：不影响质量门，交接前要确认。
+        add_item(
+            "confirm",
+            "money_scope",
+            check,
+            "这个金额是全项目的，还是某一包、某一标段、某一项的？分了包的请按包分别记下金额。",
+        )
+
     for candidate in content_security.get("candidates", []):
         add_item(
             "hard",
@@ -1971,6 +1992,7 @@ def build_quality_gate(
 
     hard_review_count = sum(1 for item in manual_review_queue if item.get("gate_level") == "hard")
     soft_review_count = sum(1 for item in manual_review_queue if item.get("gate_level") == "soft")
+    confirm_count = sum(1 for item in manual_review_queue if item.get("gate_level") == "confirm")
     if hard_review_count:
         hard_blockers.append(f"人工复核队列中有 {hard_review_count} 个硬门禁待确认项")
     if soft_review_count:
@@ -1990,12 +2012,13 @@ def build_quality_gate(
         "schema_version": "tender_quality_gate_v1",
         "status": status,
         "can_start_bid_writing": status != "blocked",
-        "requires_user_confirmation": bool(hard_blockers or soft_warnings),
+        "requires_user_confirmation": bool(hard_blockers or soft_warnings or confirm_count),
         "hard_blockers": hard_blockers,
         "soft_warnings": soft_warnings,
         "manual_review_total": len(manual_review_queue),
         "hard_review_total": hard_review_count,
         "soft_review_total": soft_review_count,
+        "confirm_total": confirm_count,
         "policy": "硬门禁未清零不得进入正式投标文件生成；manual_review_queue 只放必须人工确认的解析缺口，普通风险保留为写作和检查参考。",
     }
 
@@ -2034,9 +2057,15 @@ def build_compat_result(
     project_info = extract_project_info(text)
     if not project_info.get("name"):
         warnings.append("未提取到项目名称")
+    money_scope_checks = []
     for key, _ in MONEY_LABELS:
         if project_info.get(f"{key}_text"):
             warnings.append(f"{PROJECT_INFO_LABELS[key]}没认准，请按原文确认金额和单位：{project_info[f'{key}_text']}")
+        elif key in project_info:
+            # 分包、分项的说法列不完，算出了数也要人确认它管的是全项目还是某一包。
+            money_scope_checks.append(
+                f"{PROJECT_INFO_LABELS[key]}按原文算成 {project_info[key]:,.2f} 元：{project_info.get(f'{key}_source', '')}"
+            )
     for category, label in [
         ("scoring", "评分标准"),
         ("technical", "技术要求"),
@@ -2058,6 +2087,7 @@ def build_compat_result(
         "requirements_by_category": dict(by_category),
         "unparsed_tables": unparsed_tables,
         "warnings": warnings,
+        "money_scope_checks": money_scope_checks,
     }
     fatal_checklist = build_fatal_checklist(requirements)
     scoring_matrix = build_scoring_matrix(requirements)
@@ -3589,7 +3619,7 @@ def status_label(status: Any) -> str:
 def project_info_rows(info: dict[str, Any]) -> list[tuple[str, str]]:
     rows = []
     for key, value in info.items():
-        if key.endswith("_unit"):
+        if key.endswith(("_unit", "_source")):
             continue
         if key == "consortium":
             shown = "接受" if value else "不接受"

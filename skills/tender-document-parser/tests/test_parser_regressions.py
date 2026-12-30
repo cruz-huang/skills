@@ -183,13 +183,25 @@ class ParserRegressionTests(unittest.TestCase):
             "第一采购包\n最高投标限价：500万元。\n第二采购包\n最高投标限价：500万元。",
             "包1-1：服务器。\n最高投标限价：500万元。\n包1-2：存储。\n最高投标限价：500万元。",
             "本项目分为两个包：\n最高投标限价：500万元。",
+            "标项一：服务器采购\n最高投标限价：500万元。\n标项二：存储采购\n最高投标限价：500万元。",
+            "包组1：服务器采购\n最高投标限价：500万元。",
+            "本项目分为两个包。\n最高投标限价：500万元。",
+            "本项目共分3个分包。\n最高投标限价：500万元。",
+            "分包编号：01\n最高投标限价：500万元。",
+            "各包最高投标限价：500万元。",
+            "1包最高投标限价：500万元。\n2包最高投标限价：500万元。",
+            "第 1 包\n最高投标限价：500万元。",
+            "第 一 包 服务器\n最高投标限价：500万元。",
         ):
             with self.subTest(text=text):
                 info = PARSER.extract_project_info(text)
                 self.assertNotIn("price_limit", info)
                 self.assertIn("500", info["price_limit_text"])
-        # 说的是不分包、不得分包（转包），或“包”是计量单位，都不算分了包
-        for text in ("本项目不划分标段\n1.最高投标限价：500万元。", "本项目禁止分包\n4.最高投标限价：500万元。",
+        # 说的是不分包、不得分包（转包），或“包”是计量单位、技术词，都不算分了包
+        for text in ("第三章包括采购需求。最高投标限价：500万元。", "标段划分：本项目不划分标段\n最高投标限价：500万元。",
+                     "是否划分标段：否\n最高投标限价：500万元。", "软件开发包 SDK 最高投标限价：500万元。",
+                     "提供数据包1份。最高投标限价：500万元。", "总包（EPC）。最高投标限价：500万元。",
+                     "本项目不划分标段\n1.最高投标限价：500万元。", "本项目禁止分包\n4.最高投标限价：500万元。",
                      "本项目（EPC包）最高投标限价：500万元。", "是否允许分包：否\n最高投标限价：500万元。",
                      "中标人不得将项目分包、转包。最高投标限价：500万元。", "打印纸 10包，抽纸 20包。最高投标限价：500万元。",
                      "本项目不分包。最高投标限价：500万元。"):
@@ -201,6 +213,18 @@ class ParserRegressionTests(unittest.TestCase):
         same = PARSER.extract_project_info("最高投标限价：500万元。\n最高限价（元）：5,000,000.00\n最高投标限价：人民币    元整")
         self.assertEqual(5_000_000, same["price_limit"])
         self.assertNotIn("price_limit", PARSER.extract_project_info("最高投标限价：人民币    元整"))
+
+    def test_parsed_amount_still_asks_whether_it_covers_the_whole_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "招标.md"
+            source.write_text("项目名称：示例项目\n\n最高投标限价：500万元。\n", encoding="utf-8")
+            result = PARSER.parse_tender(source)[0]
+        scope = [item for item in result["manual_review_queue"] if item["review_type"] == "money_scope"]
+        self.assertEqual(1, len(scope))
+        self.assertEqual("confirm", scope[0]["gate_level"])
+        self.assertIn("5,000,000.00", scope[0]["reason"])
+        self.assertTrue(result["quality_gate"]["requires_user_confirmation"])
+        self.assertEqual(1, result["quality_gate"]["confirm_total"])
 
     def test_uncertain_budget_reaches_the_review_queue(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

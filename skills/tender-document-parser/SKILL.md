@@ -95,6 +95,7 @@ python3 scripts/validate_parse.py --out-dir 招标文件解析 --source 招标�
 - `quality_gate.status=blocked`：基础解析硬门禁未清零，不得进入正式投标文件生成。
 - `quality_gate.status=pass_with_soft_review`：可继续准备，但需关注报告中的软提醒；只有进入 `manual_review_queue.md` 的项才要求逐条确认。
 - `quality_gate.status=pass`：基础解析质量门槛通过，但仍以原文和 manifest 为准。
+- `manual_review_queue` 里 `gate_level=confirm` 的项不影响质量门，但交接前要逐条确认。目前只有金额范围（`money_scope`）：算出了预算、限价或保证金，就要确认它是全项目的还是某一包、某一项的。招标文件分了包或标段时，金额直接不给数字，按包核对。
 - `artifact_gates.material_checklist_gate.status=needs_manual_review`：资料清单未自动形成有效清单，不得关闭资料门。
 - `artifact_gates.fixed_formats_gate.status=needs_manual_review`：固定格式未自动摘录，或没有定位到投标文件格式章节（摘录范围是推定的），不得放行对应写作和 DOCX 排版。
 - `artifact_gates.timeline_matrix_gate.status=needs_manual_review`：周期矩阵未形成，不得锁定服务期、交货期、试运行、验收付款和质保口径。
