@@ -178,15 +178,26 @@ class ParserRegressionTests(unittest.TestCase):
             "A包最高投标限价：500万元。",
             # 全文有两个包号，哪怕金额前面没写
             "第一包：服务器。第二包：存储。\n最高投标限价：500万元。",
+            "包号：1\n最高投标限价：500万元。\n包号：2\n最高投标限价：500万元。",
+            "标段（一）\n最高投标限价：500万元。\n标段（二）\n最高投标限价：500万元。",
+            "第一采购包\n最高投标限价：500万元。\n第二采购包\n最高投标限价：500万元。",
+            "包1-1：服务器。\n最高投标限价：500万元。\n包1-2：存储。\n最高投标限价：500万元。",
+            "本项目分为两个包：\n最高投标限价：500万元。",
         ):
             with self.subTest(text=text):
                 info = PARSER.extract_project_info(text)
                 self.assertNotIn("price_limit", info)
                 self.assertIn("500", info["price_limit_text"])
+        # 说的是不分包、不得分包（转包），或“包”是计量单位，都不算分了包
         for text in ("本项目不划分标段\n1.最高投标限价：500万元。", "本项目禁止分包\n4.最高投标限价：500万元。",
-                     "本项目（EPC包）最高投标限价：500万元。", "软件开发包 SDK 最高投标限价：500万元。"):
+                     "本项目（EPC包）最高投标限价：500万元。", "是否允许分包：否\n最高投标限价：500万元。",
+                     "中标人不得将项目分包、转包。最高投标限价：500万元。", "打印纸 10包，抽纸 20包。最高投标限价：500万元。",
+                     "本项目不分包。最高投标限价：500万元。"):
             with self.subTest(text=text):
                 self.assertEqual(5_000_000, PARSER.extract_project_info(text)["price_limit"])
+        lots = PARSER.extract_project_info("第一包：服务器。\n最高投标限价：500万元。")
+        self.assertIn("请按包核对", lots["price_limit_text"])
+        self.assertNotIn("budget_text", lots)
         same = PARSER.extract_project_info("最高投标限价：500万元。\n最高限价（元）：5,000,000.00\n最高投标限价：人民币    元整")
         self.assertEqual(5_000_000, same["price_limit"])
         self.assertNotIn("price_limit", PARSER.extract_project_info("最高投标限价：人民币    元整"))
