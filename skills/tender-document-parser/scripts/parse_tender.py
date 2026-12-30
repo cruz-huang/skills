@@ -751,19 +751,19 @@ MONEY_TAX_RE = re.compile(r"\d+(?:\.\d+)?%\s*(?:的)?(?:增值税|税)|(?:增值
 # 第一采购包、包1-1……），不逐个识别：全文出现分包或标段的说法，金额一律请人按包核对。
 _LOT_NOUN = r"(?:标段|标包|标项|包组|包件|采购包|合同包|分包|包)"
 MONEY_LOT_NEGATION_RE = re.compile(
-    r"(?:标段|标包|标项|包组|包件|采购包)划分[ \t　]*[:：|]?[ \t　]*(?:本项目)?(?:不划分|不分|无)" + _LOT_NOUN + r"?"
-    r"|是否(?:划)?分(?:标段|标包|标项|包组|包件|采购包)[ \t　]*[:：|]?[ \t　]*否"
+    r"(?:标段|标包|标项|包组|包件|采购包|合同包)划分[ \t　]*[:：|]?[ \t　]*(?:本项目)?(?:不划分|不分|无)" + _LOT_NOUN + r"?"
+    r"|是否(?:划)?分(?:标段|标包|标项|包组|包件|采购包|合同包)[ \t　]*[:：|]?[ \t　]*否"
     r"|不(?:划)?分" + _LOT_NOUN + r"|无" + _LOT_NOUN + r"划分|不分标"
 )
 MONEY_LOT_WORDS_RE = re.compile(
     r"采购包|包件|标包|标项|包组|合同包|包号|分标|标段"
     r"|第[ \t　]*[（(]?[\dA-Za-zⅠ-Ⅻ一二三四五六七八九十\-]{1,6}[）)]?[ \t　]*(?:分?包|标段)"
-    r"|(?:划?分为?|分成|共分)[ \t　]*(?:\d+|[两二三四五六七八九十]+)[ \t　]*个?分?包"
-    r"|分包[ \t　]*(?:[:：][ \t　]*[\dA-Za-zⅠ-Ⅻ一二三四五六七八九十（(第]|编号|名称|预算|最高|限价|控制价)"
-    r"|(?:本|各|单|每)包(?![含括装干])"
-    r"|(?:^|(?<=[\n|\t]))[ \t　]*(?:\d{1,2}|[一二三四五六七八九十])[ \t　]*包(?![含括装干])"
+    r"|(?:划?分为?|分成|共分)[ \t　]*(?:[2-9]|[1-9]\d+|[两二三四五六七八九十]+)[ \t　]*个?分?包"
+    r"|分包[ \t　]*(?:[:：][ \t　]*[\dA-Za-zⅠ-Ⅻ一二三四五六七八九十（(第]|编号|名称|预算|最高|限价|控制价|保证金|划分)"
+    r"|(?:本|各|单)包(?![含括装干])"
+    r"|(?:^|(?<=[\n|\t]))[ \t　]*(?:0\d|[一二三四五六七八九十])[ \t　]*包(?![含括装干])"
     r"|(?:\d{1,2}|[一二三四五六七八九十])[ \t　]*包(?=[ \t　]*(?:最高|预算|采购|投标|限价|控制价|保证金))"
-    r"|(?<![分转])包[ \t　]*[:：]|(?<![发据装级具总承外打])包[ \t　]*[\dA-Za-zⅠ-Ⅻ一二三四五六七八九十（(\-]"
+    r"|(?<![分转])包[ \t　]*[:：]|(?<![发据装级具总承外打每])包[ \t　]*[\dA-Za-zⅠ-Ⅻ一二三四五六七八九十（(\-]"
     r"|(?<![A-Za-z])(?:[IVX]{1,4}|[A-Za-z]|[Ⅰ-Ⅻ])[ \t　]*包(?![含括装干])"
 )
 MONEY_LABELS = (
@@ -2064,7 +2064,8 @@ def build_compat_result(
         elif key in project_info:
             # 分包、分项的说法列不完，算出了数也要人确认它管的是全项目还是某一包。
             money_scope_checks.append(
-                f"{PROJECT_INFO_LABELS[key]}按原文算成 {project_info[key]:,.2f} 元：{project_info.get(f'{key}_source', '')}"
+                f"请确认适用范围：{PROJECT_INFO_LABELS[key]}按原文算成 {project_info[key]:,.2f} 元，"
+                f"是全项目的还是某一包的？原文：{project_info.get(f'{key}_source', '')}"
             )
     for category, label in [
         ("scoring", "评分标准"),
@@ -3654,6 +3655,7 @@ def generate_manual_review_markdown(result: dict[str, Any]) -> str:
         f"- 状态：{status_label(gate.get('status', ''))}",
         f"- 是否允许进入正式投标文件生成：{'是' if gate.get('can_start_bid_writing') else '否'}",
         f"- 待人工确认项：{gate.get('manual_review_total', 0)}",
+        f"- 交接前确认（不影响门禁）：{gate.get('confirm_total', 0)}",
         "",
     ]
     if gate.get("hard_blockers"):
@@ -3737,6 +3739,7 @@ def generate_markdown_report(result: dict[str, Any]) -> str:
     lines.append(f"- 状态：{status_label(gate.get('status', ''))}")
     lines.append(f"- 是否允许进入正式投标文件生成：{'是' if gate.get('can_start_bid_writing') else '否'}")
     lines.append(f"- 待人工确认项：{gate.get('manual_review_total', 0)}")
+    lines.append(f"- 交接前确认（不影响门禁）：{gate.get('confirm_total', 0)}")
     if gate.get("hard_blockers"):
         lines.append("- 硬门禁：")
         for item in gate.get("hard_blockers", []):
@@ -3829,7 +3832,8 @@ def generate_html_report(result: dict[str, Any]) -> str:
         "<h2>分级门禁</h2>"
         f"<p><strong>状态：</strong>{esc(status_label(gate.get('status', '')))}　"
         f"<strong>允许进入正式写作：</strong>{'是' if gate.get('can_start_bid_writing') else '否'}　"
-        f"<strong>待确认：</strong>{esc(gate.get('manual_review_total', 0))}</p>"
+        f"<strong>待确认：</strong>{esc(gate.get('manual_review_total', 0))}　"
+        f"<strong>交接前确认：</strong>{esc(gate.get('confirm_total', 0))}</p>"
         f"<div class='gate-cols'><div><h3>硬门禁</h3><ul>{hard_html or '<li>无</li>'}</ul></div>"
         f"<div><h3>软提醒</h3><ul>{soft_html or '<li>无</li>'}</ul></div></div>"
         "</section>"
@@ -3843,7 +3847,8 @@ def generate_html_report(result: dict[str, Any]) -> str:
             f"<td>{esc(item.get('gate_level', ''))}</td>"
             f"<td>{esc(item.get('review_type', ''))}</td>"
             f"<td>{esc(source_refs_label(item.get('source_refs', [])) or '全局')}</td>"
-            f"<td>{esc(truncate(item.get('reason', ''), 120))}</td>"
+            f"<td>{esc(truncate(item.get('reason', ''), 160))}</td>"
+            f"<td>{esc(truncate(item.get('question', ''), 160))}</td>"
             f"<td>{esc(truncate(item.get('text', ''), 160))}</td>"
             "</tr>"
         )
@@ -3851,7 +3856,7 @@ def generate_html_report(result: dict[str, Any]) -> str:
         review_html = (
             "<section class='info'>"
             "<h2>人工复核队列</h2>"
-            "<table><tr><th>复核ID</th><th>级别</th><th>类型</th><th>来源</th><th>原因</th><th>候选内容</th></tr>"
+            "<table><tr><th>复核ID</th><th>级别</th><th>类型</th><th>来源</th><th>原因</th><th>待确认问题</th><th>候选内容</th></tr>"
             + "".join(review_rows)
             + "</table></section>"
         )

@@ -189,6 +189,7 @@ class ParserRegressionTests(unittest.TestCase):
             "本项目共分3个分包。\n最高投标限价：500万元。",
             "分包编号：01\n最高投标限价：500万元。",
             "各包最高投标限价：500万元。",
+            "分包保证金：5万元。\n最高投标限价：500万元。",
             "1包最高投标限价：500万元。\n2包最高投标限价：500万元。",
             "第 1 包\n最高投标限价：500万元。",
             "第 一 包 服务器\n最高投标限价：500万元。",
@@ -204,7 +205,9 @@ class ParserRegressionTests(unittest.TestCase):
                      "本项目不划分标段\n1.最高投标限价：500万元。", "本项目禁止分包\n4.最高投标限价：500万元。",
                      "本项目（EPC包）最高投标限价：500万元。", "是否允许分包：否\n最高投标限价：500万元。",
                      "中标人不得将项目分包、转包。最高投标限价：500万元。", "打印纸 10包，抽纸 20包。最高投标限价：500万元。",
-                     "本项目不分包。最高投标限价：500万元。"):
+                     "本项目不分包。最高投标限价：500万元。", "合同包划分：不划分合同包\n最高投标限价：500万元。",
+                     "本项目共分1个包。最高投标限价：500万元。", "复印纸每包500张。最高投标限价：500万元。",
+                     "| 复印纸 | 10包 |\n最高投标限价：500万元。"):
             with self.subTest(text=text):
                 self.assertEqual(5_000_000, PARSER.extract_project_info(text)["price_limit"])
         lots = PARSER.extract_project_info("第一包：服务器。\n最高投标限价：500万元。")
@@ -225,6 +228,11 @@ class ParserRegressionTests(unittest.TestCase):
         self.assertIn("5,000,000.00", scope[0]["reason"])
         self.assertTrue(result["quality_gate"]["requires_user_confirmation"])
         self.assertEqual(1, result["quality_gate"]["confirm_total"])
+        question = "是全项目的还是某一包"
+        self.assertIn(question, PARSER.generate_manual_review_markdown(result))
+        self.assertIn(question, PARSER.generate_markdown_report(result))
+        self.assertIn(question, PARSER.generate_html_report(result))
+        self.assertIn("交接前确认", PARSER.generate_html_report(result))
 
     def test_uncertain_budget_reaches_the_review_queue(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
