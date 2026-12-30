@@ -738,11 +738,14 @@ MONEY_DOUBT_RE = re.compile(
     r"|至[^今]?元|[美欧日韩港澳]元|[美欧]金|港币|英镑|新台币|USD|EUR|HKD|GBP|JPY",
     re.I,
 )
-# 带“一”“各”“包”但不是数目的常见说法，查疑点前先去掉。
-MONEY_PLAIN_WORDS_RE = re.compile(r"一律|一切|一次性|一并|一经|统一|唯一|一般|各项|各类|各种|包含|包括|包干|包装")
+# 只去掉独立成句的“含税费”说明（括号、逗号后直接开头），例如“（包含增值税）”“，含各项税费”。
+# 不拆词：“本包含税”“子系统一”“各项均不得超过”照样请人确认，宁可多问。
+MONEY_PLAIN_WORDS_RE = re.compile(
+    r"(?:^|(?<=[(,;、]))(?:包含|包括|含)(?:增值税|税费|税金|各项税费|一切税费|一切费用|所有费用|全部费用)(?=[),;、]|$)"
+)
 # 金额后面可以直接跟的说明和标点。
 MONEY_TAIL_OK_RE = re.compile(r"[,.;:、)\]|\n(。]|人民币|以[内下]|不?含税|[大小]写")
-MONEY_TAX_RE = re.compile(r"\d+(?:\.\d+)?%\s*(?:的)?(?:增值税|税)|税率?\s*(?:为|:)?\s*\d+(?:\.\d+)?%")
+MONEY_TAX_RE = re.compile(r"\d+(?:\.\d+)?%\s*(?:的)?(?:增值税|税)|(?:增值)?税率?\s*(?:为|:)?\s*\d+(?:\.\d+)?%")
 MONEY_LABELS = (
     ("budget", r"(?:预算金额|采购预算)"),
     ("price_limit", r"(?:最高(?:投标|响应)?限价|上限价|控制价)"),
@@ -894,7 +897,7 @@ def parse_money(text: str, unit_hint: str | None = None) -> float | None:
         return None
     rest = MONEY_TAX_RE.sub("", rest)
     # 同一金额的另一种写法（大写配小写），写法不同且金额一致才算互证。大写后面的小写没写单位时按元。
-    other = re.match(r"(?:人民币|不?含(?:增值)?税|含|[大小]写|[(,:)\s])*", rest)
+    other = re.match(r"(?:人民币|不?含(?:(?:增值)?税)?|[大小]写|[(,:)\s])*", rest)
     second_hint = "" if style == "words" and unit_hint is None else unit_hint
     second = read_money(rest[other.end():], second_hint) if other.end() else None
     if second:
@@ -903,7 +906,7 @@ def parse_money(text: str, unit_hint: str | None = None) -> float | None:
         rest = money_tail(second[1])
         if rest is None:
             return None
-    rest = MONEY_PLAIN_WORDS_RE.sub("", MONEY_TAX_RE.sub("", rest))
+    rest = MONEY_PLAIN_WORDS_RE.sub("", rest)
     if MONEY_DOUBT_RE.search(rest.translate(MONEY_WORDS_SIMPLE)):
         return None
     return float(total)
@@ -916,7 +919,7 @@ def extract_money_info(text: str) -> dict[str, Any]:
     number_word = r"[零一二两三四五六七八九十壹贰叁肆伍陆柒捌玖拾]"
     for key, label in MONEY_LABELS:
         pattern = re.compile(
-            r"(单价|分项|每[^，。；\s]{0,3}|(?:第?[\dA-Za-z一二三四五六七八九十]+(?:包件|包|标段)|(?:包件|包|标段)\s*[\dA-Za-z一二三四五六七八九十]+)\s*[^，。；\s]{0,3})?" + label + blank + r"(?:[（(]([^（）()\n]{0,40})[）)])?" + blank
+            r"(单价|分项|每[^，。；\s]{0,3}|(?:第?(?:\d+|(?<![A-Za-z])[A-Za-z]|[一二三四五六七八九十]+)(?:包件|包|标段)|(?:包件|包|标段)" + blank + r"(?:\d+|[A-Za-z](?![A-Za-z])|[一二三四五六七八九十]+))" + blank + r"[^，。；\s]{0,3})?" + label + blank + r"(?:[（(]([^（）()\n]{0,40})[）)])?" + blank
             + r"(?:[：:]|为)" + blank + r"(\n\s*)?([^\n。；;]+)"
         )
         amounts: list[float] = []

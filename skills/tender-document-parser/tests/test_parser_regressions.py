@@ -84,12 +84,13 @@ class ParserRegressionTests(unittest.TestCase):
             "壹拾万零柒仟元": 107_000,
             "壹亿零贰仟万元": 120_000_000,
             "100万元（包含增值税）": 1_000_000,
-            "100万元（总价包干）": 1_000_000,
-            "100万元，超过最高限价一律作废标处理": 1_000_000,
             "100万元（含各项税费）": 1_000_000,
             "100万元（含13%增值税）（大写：壹佰万元整）": 1_000_000,
             "100万元（含增值税）（大写：壹佰万元整）": 1_000_000,
             "壹佰万元整（小写：1,000,000.00）": 1_000_000,
+            "100万元，含各项税费": 1_000_000,
+            "100万元（不含13%增值税）（大写：壹佰万元整）": 1_000_000,
+            "100万元（含增值税13%）（大写：壹佰万元整）": 1_000_000,
         }.items():
             with self.subTest(raw=raw):
                 self.assertEqual(expected, PARSER.parse_money(raw))
@@ -112,7 +113,11 @@ class ParserRegressionTests(unittest.TestCase):
                     "100万元（usd）",
                     # 别处多出的“零”，可能是漏了“万”或数字
                     "壹仟零万元整", "壹佰万零元整", "拾零伍元整", "壹拾零伍元整", "壹佰零壹拾元整", "壹仟零伍佰元整",
-                    "壹佰万元整（小写：100）", "100万元（含增值税）（大写：拾万元）", "100万元，分两包"):
+                    "壹佰万元整（小写：100）", "100万元（含增值税）（大写：拾万元）", "100万元，分两包",
+                    # 不拆词：可能是单包、子系统或分项各自的限价；拿不准的说明宁可多问
+                    "100万元（本包含税）", "100万元（分包含税）", "100万元（本包装修工程）", "100万元（本包含增值税）",
+                    "100万元（系统一）", "100万元（子系统一）", "50万元（各项）", "50万元，各项均不得超过",
+                    "100万元（总价包干）", "100万元，超过最高限价一律作废标处理"):
             with self.subTest(raw=raw):
                 self.assertIsNone(PARSER.parse_money(raw))
 
@@ -163,6 +168,10 @@ class ParserRegressionTests(unittest.TestCase):
                 info = PARSER.extract_project_info(text)
                 self.assertNotIn("price_limit", info)
                 self.assertIn("500", info["price_limit_text"])
+        for text in ("本项目不划分标段\n1.最高投标限价：500万元。", "本项目禁止分包\n4.最高投标限价：500万元。",
+                     "本项目（EPC包）最高投标限价：500万元。", "软件开发包 SDK 最高投标限价：500万元。"):
+            with self.subTest(text=text):
+                self.assertEqual(5_000_000, PARSER.extract_project_info(text)["price_limit"])
         same = PARSER.extract_project_info("最高投标限价：500万元。\n最高限价（元）：5,000,000.00\n最高投标限价：人民币    元整")
         self.assertEqual(5_000_000, same["price_limit"])
         self.assertNotIn("price_limit", PARSER.extract_project_info("最高投标限价：人民币    元整"))
