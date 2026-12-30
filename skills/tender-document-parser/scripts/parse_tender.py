@@ -731,10 +731,15 @@ MONEY_NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 MONEY_WORDS_RE = re.compile(r"[零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟元圆角分整正]{2,}")
 MONEY_WORDS_SIMPLE = str.maketrans("〇两壹贰叁肆伍陆柒捌玖拾佰仟圆正", "零二一二三四五六七八九十百千元整")
 MONEY_UNIT_NOTE_RE = re.compile(r"人民币|单位|不?含税|大写|小写|[¥:,、\s]")
-# 金额后面的文字里有这些，就可能是单价、年费、外币、区间或几个金额并列，不能当成一个总额。
+# 金额读完后剩下的文字里有这些，就可能是单价、年费、外币、区间、分包或几个金额并列，不能当成一个总额。
+# 剩下的文字里再出现任何数字或中文数字，一律请人确认，不逐个列举写法。
 MONEY_DOUBT_RE = re.compile(
-    r"\d|[零一二三四五六七八九十百千万亿]+元|[/~—-]|每|单价|至[^今]?元|[美欧日韩港澳]元|[美欧]金|港币|英镑|新台币|USD|EUR|HKD|GBP|JPY"
+    r"\d|[零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟]|[/~—-]|每|单价|其中|分别|各|包|标段|以上|余|多|左右|起"
+    r"|至[^今]?元|[美欧日韩港澳]元|[美欧]金|港币|英镑|新台币|USD|EUR|HKD|GBP|JPY",
+    re.I,
 )
+# 金额后面可以直接跟的说明和标点。
+MONEY_TAIL_OK_RE = re.compile(r"[,.;:、)\]|\n(。]|人民币|以[内下]|不?含税|[大小]写")
 MONEY_LABELS = (
     ("budget", r"(?:预算金额|采购预算)"),
     ("price_limit", r"(?:最高(?:投标|响应)?限价|上限价|控制价)"),
@@ -767,6 +772,22 @@ def integer_words(value: int) -> str:
     return out
 
 
+def money_words_pattern(total: int) -> str:
+    """标准写法的正则：位（十百千万亿）后面多写的“零”放过，标准写法里的“零”必须有；
+    段首和“零”后的“一十”可以写成“十”。数字和它的位之间不许插“零”，“一零十万”不算数。"""
+    canonical = integer_words(total)
+    out = ""
+    for index, ch in enumerate(canonical):
+        after = canonical[index - 1] if index else ""
+        if ch == "一" and canonical[index + 1:index + 2] == "十" and after in "零万亿":
+            out += "一?"
+        else:
+            out += ch
+        if ch in "十百千万亿":
+            out += "零?"
+    return out.replace("零?零", "零")
+
+
 def money_from_words(words: str) -> Decimal | None:
     """“壹佰贰拾万元整” → 1200000。算完再写回标准中文核对，对不上就返回 None。"""
     text = words.translate(MONEY_WORDS_SIMPLE)
@@ -786,10 +807,7 @@ def money_from_words(words: str) -> Decimal | None:
     total += section + digit
     if not 0 < total < 10**12:
         return None
-    # “一十”可以写成“十”；标准写法里的“零”必须有，多写的“零”放过。
-    standard = "零?".join(integer_words(total)).replace("零?零", "零")
-    standard = standard.replace("一零?十", "一?零?十")
-    if not re.fullmatch(standard, match.group(1)):
+    if not re.fullmatch(money_words_pattern(total), match.group(1)):
         return None
     cents = "零一二三四五六七八九".index(match.group(2) or "零") * 10 + "零一二三四五六七八九".index(match.group(3) or "零")
     return Decimal(total) + Decimal(cents) / 100
@@ -838,12 +856,22 @@ def money_from_digits(value: str, unit_hint: str | None) -> tuple[Decimal, str] 
         return None if unit_hint is None else (amount * MONEY_SCALES[unit_hint], value)
 
 
-def read_money(value: str, unit_hint: str | None) -> tuple[Decimal, str] | None:
+def read_money(value: str, unit_hint: str | None) -> tuple[Decimal, str, str] | None:
+    """返回（元，剩余文字，写法）。写法是 “words” 中文大写或 “digits” 数字。"""
     words = MONEY_WORDS_RE.match(value)
     if words:
         total = money_from_words(words.group(0))
-        return None if total is None else (total, value[words.end():])
-    return money_from_digits(value, unit_hint)
+        return None if total is None else (total, value[words.end():], "words")
+    digits = money_from_digits(value, unit_hint)
+    return None if digits is None else (*digits, "digits")
+
+
+def money_tail(rest: str) -> str | None:
+    """金额后面的文字：去掉“整”，开头必须是标点或“含税”这类说明，否则返回 None。"""
+    rest = re.sub(r"^[整正]", "", rest.lstrip()).lstrip()
+    if rest and not MONEY_TAIL_OK_RE.match(rest):
+        return None
+    return rest
 
 
 def parse_money(text: str, unit_hint: str | None = None) -> float | None:
@@ -856,17 +884,19 @@ def parse_money(text: str, unit_hint: str | None = None) -> float | None:
     first = read_money(value, unit_hint)
     if first is None:
         return None
-    total, rest = first
-    rest = re.sub(r"^[整正]", "", rest.lstrip()).lstrip()
-    if rest and not re.match(r"[,.;:、)\]|\n(。]|人民币|以[内下]|不?含税|[大小]写", rest):
+    total, rest, style = first
+    rest = money_tail(rest)
+    if rest is None:
         return None
-    # 同一金额的另一种写法（大写配小写），要和前面一致。
-    other = re.match(r"[(,]?\s*(?:人民币|[大小]写|[:)\s])*", rest)
+    # 同一金额的另一种写法（大写配小写），写法不同且金额一致才算互证。
+    other = re.match(r"(?:人民币|不?含税|[大小]写|[(,:)\s])*", rest)
     second = read_money(rest[other.end():], unit_hint) if other.end() else None
     if second:
-        if second[0] != total:
+        if second[0] != total or second[2] == style:
             return None
-        rest = second[1]
+        rest = money_tail(second[1])
+        if rest is None:
+            return None
     rest = re.sub(r"\d+(?:\.\d+)?%\s*(?:的)?(?:增值税|税)|税率?\s*(?:为|:)?\s*\d+(?:\.\d+)?%", "", rest)
     if MONEY_DOUBT_RE.search(rest.translate(MONEY_WORDS_SIMPLE)):
         return None
@@ -880,7 +910,7 @@ def extract_money_info(text: str) -> dict[str, Any]:
     number_word = r"[零一二两三四五六七八九十壹贰叁肆伍陆柒捌玖拾]"
     for key, label in MONEY_LABELS:
         pattern = re.compile(
-            r"(单价|分项|每[^，。；\s]{0,3})?" + label + blank + r"(?:[（(]([^（）()\n]{0,40})[）)])?" + blank
+            r"(单价|分项|每[^，。；\s]{0,3}|(?:第?[\d一二三四五六七八九十]+(?:包|标段)|(?:包|标段)[\d一二三四五六七八九十]+)[^，。；\s]{0,3})?" + label + blank + r"(?:[（(]([^（）()\n]{0,40})[）)])?" + blank
             + r"(?:[：:]|为)" + blank + r"(\n\s*)?([^\n。；;]+)"
         )
         amounts: list[float] = []

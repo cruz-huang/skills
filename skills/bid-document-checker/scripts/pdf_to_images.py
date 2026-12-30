@@ -65,21 +65,25 @@ def convert(path: Path, out_dir: Path, dpi: int = 200, pages: list[int] | None =
     layers = seal_layers(path)
     scale = dpi / 72
     with_forms = pdfium.PdfDocument(str(path))
-    with_forms.init_forms()
-    bare = pdfium.PdfDocument(str(path))
-    total = len(with_forms)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    outputs, invisible = [], []
-    for number, target in targets.items():
-        image = with_forms[number - 1].render(scale=scale, may_draw_forms=True).to_pil().convert("RGB")
-        if number in layers:
-            plain = bare[number - 1].render(scale=scale, may_draw_forms=False, draw_annots=False).to_pil().convert("RGB")
-            if ImageChops.difference(image, plain).getbbox() is None:
-                invisible.append(number)
-        image.save(target)
-        outputs.append(str(target))
-    with_forms.close()
-    bare.close()
+    bare = None
+    try:
+        with_forms.init_forms()
+        bare = pdfium.PdfDocument(str(path))
+        total = len(with_forms)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        outputs, invisible = [], []
+        for number, target in targets.items():
+            image = with_forms[number - 1].render(scale=scale, may_draw_forms=True).to_pil().convert("RGB")
+            if number in layers:
+                plain = bare[number - 1].render(scale=scale, may_draw_forms=False, draw_annots=False).to_pil().convert("RGB")
+                if ImageChops.difference(image, plain).getbbox() is None:
+                    invisible.append(number)
+            image.save(target)
+            outputs.append(str(target))
+    finally:
+        if bare is not None:
+            bare.close()
+        with_forms.close()
     return {"source": str(path), "pages": total, "images": outputs,
             "seal_pages": {str(k): v for k, v in layers.items() if k in targets},
             "seal_not_visible": invisible}
