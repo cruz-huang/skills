@@ -102,6 +102,18 @@ def compact(text: str) -> str:
     return re.sub(r"\s+", "", text or "")
 
 
+def uses_non_scored_evaluation(requirements: list[dict[str, Any]]) -> bool:
+    patterns = (
+        r"经评审的价格最低",
+        r"最低评标价法",
+        r"最低价(?:法|原则)",
+    )
+    return any(
+        any(re.search(pattern, item.get("text", "")) for pattern in patterns)
+        for item in requirements
+    )
+
+
 def warn_material_quality(material_items: list[dict[str, Any]], warnings: list[str]) -> None:
     suspicious_patterns = (
         r"支付含税合同金额",
@@ -295,13 +307,22 @@ def validate_artifacts(out_dir: Path, source: Path | None = None, strict: bool =
         add_issue(errors, "QUARANTINE_COUNT_MISMATCH", "隔离原文块数量与安全候选数量不一致")
 
     scoring_items = scoring_doc.get("items", [])
-    if not scoring_items:
+    if not scoring_items and not uses_non_scored_evaluation(requirements):
         add_issue(warnings, "SCORING_EMPTY", "scoring_matrix.items 为空，需人工确认招标是否无评分表")
     if scoring_items and scoring_doc.get("total_score") is None and scoring_doc.get("known_total_score") is None:
         add_issue(warnings, "SCORING_TOTAL_SCORE_MISSING", "评分矩阵缺少 total_score/known_total_score")
     missing_score = [item.get("scoring_id", "") for item in scoring_items if item.get("max_score") in {None, ""}]
     if missing_score:
         add_issue(warnings, "SCORING_SCORE_MISSING", f"评分项分值缺失：{', '.join(missing_score[:10])}")
+    known_scores = [item.get("max_score") for item in scoring_items if isinstance(item.get("max_score"), (int, float))]
+    if scoring_items and abs(sum(known_scores) - 100) >= 0.01 and gate_status != "blocked":
+        add_issue(
+            errors,
+            "SCORING_TOTAL_NOT_BLOCKING",
+            f"评分项合计 {sum(known_scores):g} 分，不等于 100 分，quality_gate 必须 blocked",
+        )
+    if parse_result.get("raw_metadata", {}).get("source_type") == "pdf" and gate_status == "pass":
+        add_issue(errors, "PDF_GATE_PASS", "PDF 解析结果不得单独给出 pass，最高为 pass_with_soft_review")
 
     material_items = material_doc.get("items", [])
     if not material_items:
@@ -375,4 +396,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Windows 管道默认不是 UTF-8，中文和 ★ 会乱码或报错。
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8")
     raise SystemExit(main())
