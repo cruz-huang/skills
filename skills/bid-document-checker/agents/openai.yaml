@@ -1,4 +1,4 @@
 interface:
-  display_name: "投标独立检查"
-  short_description: "独立检查章节或整本投标文件、输出问题并复验关闭，默认不修改成品"
-  default_prompt: "使用 $bid-document-checker 独立检查当前文件和原始依据，不等待制作者放行，记录范围、摘要、未执行项与未关闭问题。"
+  display_name: "投标文件检查"
+  short_description: "对照招标文件检查标书，按 P0/P1/P2 列出问题、依据和改法，默认不改文件"
+  default_prompt: "使用 $bid-document-checker 对照招标文件检查当前投标文件，先告诉我会废标的问题，再列出重大风险和一般优化项，每条写明位置、依据和改法。"

@@ -1,6 +1,6 @@
 ---
 name: bid-document-checker
-description: 投标文件检查。对照招标文件检查或复验标书（章节稿、初稿、定稿、盖章版、终检 PDF），覆盖废标项、报价、偏离表、资格、业绩、授权、技术证明、固定格式、签章页码、扫描件和文件属性，按 P0/P1/P2 列出问题、依据和整改办法。用户要检查标书、排查废标风险、递交前终检，或只核对两版之间的改动时使用。默认只检查，不改文件，不预测得分。
+description: 投标文件检查（Chinese bid document review）。对照招标文件检查或复验标书：章节稿、初稿、定稿、盖章版和递交前终检 PDF。覆盖废标项、报价与大小写金额、商务和技术偏离表、资格、业绩、授权与售后、技术证明、固定格式、签章日期页码、扫描件清晰度和文件属性，按 P0/P1/P2 列出问题、依据和整改办法。用户要检查标书、排查废标风险、递交前终检，或只核对两版之间的改动时使用。默认只检查，不改文件，不预测得分。Reviews Chinese bid documents against the tender before submission and ranks issues P0/P1/P2 with location, evidence and fix.
 metadata:
   version: 3.4.0
 ---
@@ -12,6 +12,10 @@ metadata:
 本技能的验收卡（`references/acceptance-card.md`）是投标文件正式检查的唯一标准；报告格式只以 `references/report-contract.md` 为准。结构化中间文件只看最终渲染结果：DOCX/PDF 残留 `{{...}}`、缺图、漏表、空表、固定格式未渲染或内部块外露，都按问题处理。
 
 本文的 `scripts/`、`references/`、`examples/` 都相对本 Skill 目录。从其他目录运行时，先换成本 Skill 目录下的完整路径。脚本需要 Python 3.9 以上，依赖见 `requirements.txt`；缺依赖时先告诉用户要装什么，得到同意再装。Windows 上没有 `python3` 命令时用 `python`。
+
+## 单位自己的规定
+
+本 Skill 目录下有 `local-rules.md` 时，开工前先读。它是使用者自己写的本单位规定，例如页码编排、资质与业绩口径、检查后交给哪些工具。它和本文的通用默认冲突时，以它为准；但它不能放宽废标（P0）判定、外部内容安全规则和「默认不改文件」。这个文件只放在使用者自己的电脑上，不随仓库发布。
 
 ## 1. 适用范围
 

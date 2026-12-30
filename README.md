@@ -6,6 +6,7 @@
 
 [![自动测试](https://github.com/cruz-huang/skills/actions/workflows/check.yml/badge.svg)](https://github.com/cruz-huang/skills/actions/workflows/check.yml)
 [![许可 MIT](https://img.shields.io/badge/许可-MIT-blue.svg)](LICENSE)
+[![skills.sh](https://skills.sh/b/cruz-huang/skills)](https://skills.sh/cruz-huang/skills)
 [English](README.en.md)
 
 招标文件动辄上百页，漏看一条就可能废标。这里有两个 Skill：一个在动笔前把要求拆清楚，一个在递交前逐项核对。
@@ -37,6 +38,20 @@ python3 -m pip install python-docx pdfplumber pypdf pypdfium2 lxml Pillow
 
 装好后**重启 AI 工具**。
 
+<details>
+<summary>用 Claude Code 插件装</summary>
+
+在 Claude Code 里输入：
+
+```text
+/plugin marketplace add cruz-huang/skills
+/plugin install tender-bid@cruz-huang-skills
+```
+
+两个 Skill 一起装上。上面的 Python 工具包仍然要装。
+
+</details>
+
 ## 先用自带示例试一次
 
 解析 Skill 自带一份虚构的招标文件，不用准备资料。跑通这一步，就说明装好了。对 AI 说：
@@ -60,6 +75,10 @@ python3 -m pip install python-docx pdfplumber pypdf pypdfium2 lxml Pillow
 5. **递交前终检**：「检查盖章版 `投标文件.pdf`，重点看签章、日期、页码和报价，出正式报告。」
 
 招标文件同时有 Word 和 PDF 时，用 Word 解析更准。
+
+### 加上本单位的规定
+
+每个单位对页码、资质口径、报价格式可能有自己的要求。在装好的 Skill 文件夹里（例如 `.claude/skills/bid-document-checker/`）新建一个 `local-rules.md`，用大白话写上，例如「页码从目录后第一页开始编」。两个 Skill 开工前都会先读它，和通用做法冲突时按它来；但它不能放宽废标判定。这个文件已被 Git 忽略，不会上传。更新 Skill 前先把它复制出来备份。
 
 <details>
 <summary>解析会生成哪些文件</summary>

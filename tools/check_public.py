@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SELF = Path(__file__).resolve()
 TERMS_FILE = ROOT / ".private-terms"
+MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
 
 RULES = [
     ("本机路径", re.compile(r"/Users/(?!zhangsan/)[\w.-]+/|/Volumes/\w|/home/(?!runner/)[\w.-]+/|[A-Za-z]:\\+Users\\+\w|~/[\w.\u4e00-\u9fff]"),
@@ -94,6 +96,29 @@ def check_skill(folder: Path) -> list[str]:
     return problems
 
 
+def check_marketplace(skill_folders: list[Path]) -> list[str]:
+    """插件清单要列全 skills/ 下的每个 Skill，列出的路径都要存在。"""
+    label = MARKETPLACE.relative_to(ROOT).as_posix()
+    if not MARKETPLACE.is_file():
+        return [f"{label}: 缺少插件市场清单"]
+    try:
+        data = json.loads(MARKETPLACE.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        return [f"{label}: 不是合法 JSON（{error}）"]
+    listed = set()
+    problems = []
+    for plugin in data.get("plugins", []):
+        for entry in plugin.get("skills", []):
+            path = (ROOT / entry).resolve()
+            if not (path / "SKILL.md").is_file():
+                problems.append(f"{label}: {entry} 不是 Skill 目录")
+            listed.add(path)
+    for folder in skill_folders:
+        if folder.resolve() not in listed:
+            problems.append(f"{label}: 没有列出 skills/{folder.name}，插件装不上它")
+    return problems
+
+
 def main() -> int:
     terms = []
     if TERMS_FILE.is_file():
@@ -105,9 +130,12 @@ def main() -> int:
         for part, text in texts_in(path):
             label = path.relative_to(ROOT).as_posix() + (f"!{part}" if part else "")
             problems += check_text(label, text, terms)
-    for folder in sorted((ROOT / "skills").iterdir()):
-        if folder.is_dir():
-            problems += check_skill(folder)
+        if path.name == "local-rules.md":
+            problems.append(f"{path.relative_to(ROOT).as_posix()}: 单位自己的规定只留在本机，不能提交")
+    skill_folders = [folder for folder in sorted((ROOT / "skills").iterdir()) if folder.is_dir()]
+    for folder in skill_folders:
+        problems += check_skill(folder)
+    problems += check_marketplace(skill_folders)
     for problem in problems:
         print(problem)
     print(f"发现 {len(problems)} 处问题" if problems else "公开内容检查通过")

@@ -1,11 +1,15 @@
 ---
 name: tender-document-parser
-description: 招标文件解析。把招标文件（DOCX、PDF、TXT、MD）拆成能查到原文出处的清单：逐条要求、废标红线、评分项、资料清单、固定格式、工期与付款节点，并列出必须人工复核的缺口。用户要读招标文件、提取废标条款或评分标准、列投标资料清单、准备写标书时使用。也适用于采购、磋商、询价文件。不写投标正文，不替用户决定是否投标。
+description: 招标文件解析（Chinese tender document parser）。把招标文件、采购文件、竞争性磋商和询价文件（DOCX、PDF、TXT、MD）拆成能查到原文出处的清单：逐条要求、废标红线（否决投标、投标无效）、资格审查条件、评分标准、投标资料清单、投标函和偏离表等固定格式、工期与付款节点，并列出必须人工复核的缺口。用户要读招标文件、提取废标条款或评分标准、列投标资料清单、准备写标书时使用。不写投标正文，不替用户决定是否投标。Turns Chinese tender / RFP documents into a traceable checklist of disqualification clauses, qualification criteria, scoring rubric, required materials, fixed forms and milestones.
 metadata:
   version: 2.5.0
 ---
 
 # 招标文件解析
+
+## 单位自己的规定
+
+本 Skill 目录下有 `local-rules.md` 时，开工前先读。它是使用者自己写的本单位规定，例如页码编排、资质与业绩口径、检查后交给哪些工具。它和本文的通用默认冲突时，以它为准；但它不能放宽废标（P0）判定、外部内容安全规则和「默认不改文件」。这个文件只放在使用者自己的电脑上，不随仓库发布。
 
 ## 目标
 
