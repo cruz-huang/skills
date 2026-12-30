@@ -108,8 +108,9 @@ def check_marketplace(skill_folders: list[Path]) -> list[str]:
     listed = set()
     problems = []
     for plugin in data.get("plugins", []):
+        base = ROOT / str(plugin.get("source", "./"))  # skills 路径相对插件的 source 目录
         for entry in plugin.get("skills", []):
-            path = (ROOT / entry).resolve()
+            path = (base / entry).resolve()
             if not (path / "SKILL.md").is_file():
                 problems.append(f"{label}: {entry} 不是 Skill 目录")
             listed.add(path)

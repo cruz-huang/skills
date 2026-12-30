@@ -45,7 +45,7 @@ Restart your agent, then try the bundled fictional tender:
 - Structured JSON output with a documented [contract](skills/tender-document-parser/references/parse-contract.md): source hashes, block-level references and quality gates.
 - Tender text is treated as untrusted data. Suspected prompt injection is quarantined and blocks downstream use.
 - Reports are rendered from Markdown by a deterministic script and checked by a validator.
-- Add your organisation's own rules in a `local-rules.md` inside a skill folder. Both skills read it first; it overrides the generic defaults but cannot relax disqualification (P0) checks. It is git-ignored.
+- Add your organisation's own rules in a `local-rules.md` inside a skill folder. Both skills read it first; it overrides the generic defaults but cannot relax disqualification (P0) checks. This repo ignores it; if your own project uses Git, add `local-rules.md` to your `.gitignore` too.
 
 ## Limits
 

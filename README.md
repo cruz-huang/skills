@@ -78,7 +78,7 @@ python3 -m pip install python-docx pdfplumber pypdf pypdfium2 lxml Pillow
 
 ### 加上本单位的规定
 
-每个单位对页码、资质口径、报价格式可能有自己的要求。在装好的 Skill 文件夹里（例如 `.claude/skills/bid-document-checker/`）新建一个 `local-rules.md`，用大白话写上，例如「页码从目录后第一页开始编」。两个 Skill 开工前都会先读它，和通用做法冲突时按它来；但它不能放宽废标判定。这个文件已被 Git 忽略，不会上传。更新 Skill 前先把它复制出来备份。
+每个单位对页码、资质口径、报价格式可能有自己的要求。在装好的 Skill 文件夹里（例如 `.claude/skills/bid-document-checker/`）新建一个 `local-rules.md`，用大白话写上，例如「页码从目录后第一页开始编」。两个 Skill 开工前都会先读它，和通用做法冲突时按它来；但它不能放宽废标判定。本仓库已忽略这个文件；如果你的项目用 Git 管理，请自己把 `local-rules.md` 加进项目的 `.gitignore`，免得单位规定被一起提交。更新 Skill 前先把它复制出来备份。
 
 <details>
 <summary>解析会生成哪些文件</summary>
