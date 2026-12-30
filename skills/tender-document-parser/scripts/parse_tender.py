@@ -741,11 +741,19 @@ MONEY_DOUBT_RE = re.compile(
 # 只去掉独立成句的“含税费”说明（括号、逗号后直接开头），例如“（包含增值税）”“，含各项税费”。
 # 不拆词：“本包含税”“子系统一”“各项均不得超过”照样请人确认，宁可多问。
 MONEY_PLAIN_WORDS_RE = re.compile(
-    r"(?:^|(?<=[(,;、]))(?:包含|包括|含)(?:增值税|税费|税金|各项税费|一切税费|一切费用|所有费用|全部费用)(?=[),;、]|$)"
+    r"(?:^|(?<=[(,;、]))不?(?:包含|包括|含)(?:\d+(?:\.\d+)?%(?:的)?)?"
+    r"(?:增值税|税费|税金|各项税费|一切税费|一切费用|所有费用|全部费用)(?:\d+(?:\.\d+)?%)?(?=[),;、]|$)"
 )
 # 金额后面可以直接跟的说明和标点。
 MONEY_TAIL_OK_RE = re.compile(r"[,.;:、)\]|\n(。]|人民币|以[内下]|不?含税|[大小]写")
 MONEY_TAX_RE = re.compile(r"\d+(?:\.\d+)?%\s*(?:的)?(?:增值税|税)|(?:增值)?税率?\s*(?:为|:)?\s*\d+(?:\.\d+)?%")
+# 包号、标段号：第一包、包1、A包、II标段、标段IV、包件A1、采购包2。同一行内写，不跨行。
+MONEY_LOT_ID = r"(?:[A-Za-z]?\d+[A-Za-z]?|(?<![A-Za-z])(?:[IVX]{1,4}|[A-Za-z])(?![A-Za-z])|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+|[一二三四五六七八九十]+)"
+MONEY_LOT_RE = re.compile(
+    r"第[ \t　]*" + MONEY_LOT_ID + r"[ \t　]*(?:包件|标包|包|标段|分标)"
+    r"|(?:包件|标包|包|标段|分标)[ \t　]*(?:号[ \t　]*)?" + MONEY_LOT_ID
+    + r"|" + MONEY_LOT_ID + r"[ \t　]*(?:包件|标包|包|标段|分标)"
+)
 MONEY_LABELS = (
     ("budget", r"(?:预算金额|采购预算)"),
     ("price_limit", r"(?:最高(?:投标|响应)?限价|上限价|控制价)"),
@@ -895,7 +903,7 @@ def parse_money(text: str, unit_hint: str | None = None) -> float | None:
     rest = money_tail(rest)
     if rest is None:
         return None
-    rest = MONEY_TAX_RE.sub("", rest)
+    rest = MONEY_TAX_RE.sub("", MONEY_PLAIN_WORDS_RE.sub("", rest))
     # 同一金额的另一种写法（大写配小写），写法不同且金额一致才算互证。大写后面的小写没写单位时按元。
     other = re.match(r"(?:人民币|不?含(?:(?:增值)?税)?|[大小]写|[(,:)\s])*", rest)
     second_hint = "" if style == "words" and unit_hint is None else unit_hint
@@ -917,16 +925,21 @@ def extract_money_info(text: str) -> dict[str, Any]:
     info: dict[str, Any] = {}
     blank = r"[ \t　]*"
     number_word = r"[零一二两三四五六七八九十壹贰叁肆伍陆柒捌玖拾]"
+    # 全文有两个以上不同的包号或标段号，任何一个金额都可能只属于某一包，全部请人确认。
+    lot_ids = {re.sub(r"\s", "", lot.group(0)) for lot in MONEY_LOT_RE.finditer(text)}
+    many_lots = len(lot_ids) > 1
     for key, label in MONEY_LABELS:
         pattern = re.compile(
-            r"(单价|分项|每[^，。；\s]{0,3}|(?:第?(?:\d+|(?<![A-Za-z])[A-Za-z]|[一二三四五六七八九十]+)(?:包件|包|标段)|(?:包件|包|标段)" + blank + r"(?:\d+|[A-Za-z](?![A-Za-z])|[一二三四五六七八九十]+))" + blank + r"[^，。；\s]{0,3})?" + label + blank + r"(?:[（(]([^（）()\n]{0,40})[）)])?" + blank
+            r"(单价|分项|每[^，。；\s]{0,3})?" + label + blank + r"(?:[（(]([^（）()\n]{0,40})[）)])?" + blank
             + r"(?:[：:]|为)" + blank + r"(\n\s*)?([^\n。；;]+)"
         )
         amounts: list[float] = []
         quotes: list[str] = []
-        doubtful = False
+        doubtful = many_lots
         for match in pattern.finditer(text):
             per_item, note, next_line, raw = match.group(1), match.group(2) or "", match.group(3), compact(match.group(4))
+            # 前面 40 个字以内有包号或标段号，可能只是某一包的金额。
+            per_item = per_item or MONEY_LOT_RE.search(text[max(0, match.start() - 40):match.start()])
             if next_line and (
                 re.match(rf"(?:\d{{1,2}}|{number_word}{{1,3}})\s*[.、)）](?!\d)|[（(](?:\d+|{number_word}+)[)）]", raw)
                 or not re.match(rf"[\d¥￥（(]|人民币|[大小]写|约|不超过|{number_word}", raw)
