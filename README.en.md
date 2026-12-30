@@ -2,7 +2,7 @@
 
 **Agent skills that read Chinese tender documents and review bid documents before submission.** They check requirements and problems; they do not write the bid. For Claude Code, Codex and other tools that support agent skills.
 
-[简体中文](README.md)
+[![skills.sh](https://skills.sh/b/cruz-huang/skills)](https://skills.sh/cruz-huang/skills) [简体中文](README.md)
 
 | Skill | Use it when | You get |
 |---|---|---|
@@ -23,6 +23,15 @@ npx skills add cruz-huang/skills --skill tender-document-parser --skill bid-docu
 
 Add `-g` to make them available in every project.
 
+Or, in Claude Code, install both as one plugin:
+
+```text
+/plugin marketplace add cruz-huang/skills
+/plugin install tender-bid@cruz-huang-skills
+```
+
+Either way, install the Python packages:
+
 ```bash
 python3 -m pip install python-docx pdfplumber pypdf pypdfium2 lxml Pillow
 ```
@@ -36,6 +45,7 @@ Restart your agent, then try the bundled fictional tender:
 - Structured JSON output with a documented [contract](skills/tender-document-parser/references/parse-contract.md): source hashes, block-level references and quality gates.
 - Tender text is treated as untrusted data. Suspected prompt injection is quarantined and blocks downstream use.
 - Reports are rendered from Markdown by a deterministic script and checked by a validator.
+- Add your organisation's own rules in a `local-rules.md` inside each skill folder (each skill reads only its own copy). The skill reads it first; it overrides the generic defaults but cannot relax disqualification (P0) checks. This repo ignores it; if your own project uses Git, add `local-rules.md` to your `.gitignore` too.
 
 ## Limits
 

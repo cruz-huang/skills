@@ -34,3 +34,6 @@ parse_report.html
 
 # 本机私有词表，供 tools/check_public.py 使用
 .private-terms
+
+# 使用者自己的单位规定，只留在本机
+local-rules.md

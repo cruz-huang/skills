@@ -1,0 +1,30 @@
+{
+  "name": "cruz-huang-skills",
+  "owner": {
+    "name": "cruz-huang"
+  },
+  "metadata": {
+    "description": "中文招投标 Agent Skills：解析招标文件、检查投标文件 | Agent skills for Chinese tender and bid documents"
+  },
+  "plugins": [
+    {
+      "name": "tender-bid",
+      "displayName": "招投标 Skills",
+      "description": "解析招标文件（废标红线、评分项、资料清单、时间节点），检查投标文件（P0/P1/P2 问题清单）。Parse Chinese tender documents and review bid documents before submission.",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/tender-document-parser",
+        "./skills/bid-document-checker"
+      ],
+      "author": {
+        "name": "cruz-huang"
+      },
+      "homepage": "https://github.com/cruz-huang/skills",
+      "repository": "https://github.com/cruz-huang/skills",
+      "license": "MIT",
+      "keywords": ["tender", "bidding", "procurement", "bid-document", "chinese", "招标", "投标", "标书"],
+      "category": "productivity"
+    }
+  ]
+}
