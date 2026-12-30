@@ -206,7 +206,8 @@ class ParserRegressionTests(unittest.TestCase):
                      "本项目（EPC包）最高投标限价：500万元。", "是否允许分包：否\n最高投标限价：500万元。",
                      "中标人不得将项目分包、转包。最高投标限价：500万元。", "打印纸 10包，抽纸 20包。最高投标限价：500万元。",
                      "本项目不分包。最高投标限价：500万元。", "合同包划分：不划分合同包\n最高投标限价：500万元。",
-                     "本项目共分1个包。最高投标限价：500万元。", "复印纸每包500张。最高投标限价：500万元。",
+                     "本项目共分1个包。最高投标限价：500万元。", "本项目共分一个包。最高投标限价：500万元。",
+                     "分包划分：本项目不划分分包\n最高投标限价：500万元。", "是否划分分包：否\n最高投标限价：500万元。", "复印纸每包500张。最高投标限价：500万元。",
                      "| 复印纸 | 10包 |\n最高投标限价：500万元。"):
             with self.subTest(text=text):
                 self.assertEqual(5_000_000, PARSER.extract_project_info(text)["price_limit"])
@@ -232,7 +233,10 @@ class ParserRegressionTests(unittest.TestCase):
         self.assertIn(question, PARSER.generate_manual_review_markdown(result))
         self.assertIn(question, PARSER.generate_markdown_report(result))
         self.assertIn(question, PARSER.generate_html_report(result))
-        self.assertIn("交接前确认", PARSER.generate_html_report(result))
+        html = PARSER.generate_html_report(result)
+        self.assertIn("交接前确认", html)
+        self.assertIn("<th>待确认问题</th>", html)
+        self.assertIn("分了包的请按包分别记下金额", html)
 
     def test_uncertain_budget_reaches_the_review_queue(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
